@@ -1,0 +1,142 @@
+name: Joint AI Congestion Timing Demo
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate-demo:
+    name: Validate AI advisor
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+
+      - name: Check required project files
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          echo "Repository root: $GITHUB_WORKSPACE"
+
+          find . -type f \
+            \( -name 'ai_joint_advisor.tcl' \
+            -o -name 'ai_congestion_advisor.tcl' \
+            -o -name 'run_fir_flow.sh' \
+            -o -name 'flow_fir.tcl' \
+            -o -name 'synth_fir.ys' \
+            -o -name 'check_ai_advisor.py' \
+            -o -name 'compare_ab.py' \
+            -o -name 'model_config.json' \
+            -o -name 'joint_recommendations.csv' \) \
+            -not -path './.git/*' -print
+
+          test -f ai_joint_advisor.tcl || {
+            echo "::error::ai_joint_advisor.tcl not found at repository root"
+            exit 1
+          }
+
+          test -f model_config.json || {
+            echo "::error::model_config.json not found at repository root"
+            exit 1
+          }
+
+          test -f joint_recommendations.csv || {
+            echo "::error::joint_recommendations.csv not found at repository root"
+            exit 1
+          }
+
+          test -d tcl || {
+            echo "::error::Expected root tcl/ directory not found"
+            exit 1
+          }
+
+      - name: Validate model configuration
+        run: python -m json.tool model_config.json
+
+      - name: Check generated advice files
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          count=$(find tcl -type f -name 'advice_*.tcl' | wc -l)
+          echo "Advice files found: $count"
+
+          if [ "$count" -eq 0 ]; then
+            echo "::error::No advice_*.tcl files found under tcl/"
+            exit 1
+          fi
+
+      - name: Compile Python scripts
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          while IFS= read -r -d '' file; do
+            echo "Checking Python syntax: $file"
+            python -m py_compile "$file"
+          done < <(
+            find . \
+              -type d \( -name .git -o -name .venv -o -name venv \) -prune \
+              -o -type f -name '*.py' -print0
+          )
+
+      - name: Check AI advisor checker
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          checker=$(find . -type f -name check_ai_advisor.py \
+            -not -path './.git/*' -print -quit)
+
+          if [ -z "$checker" ]; then
+            echo "::error::check_ai_advisor.py is missing"
+            exit 1
+          fi
+
+          python "$checker"
+
+      - name: Check A/B comparison checker
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          checker=$(find . -type f -name compare_ab.py \
+            -not -path './.git/*' -print -quit)
+
+          if [ -z "$checker" ]; then
+            echo "::error::compare_ab.py is missing"
+            exit 1
+          fi
+
+          python "$checker" --help
+
+      - name: Check physical design tool availability
+        shell: bash
+        run: |
+          if command -v yosys >/dev/null 2>&1; then
+            yosys -V
+          else
+            echo "::warning::Yosys is not installed; synthesis was not run"
+          fi
+
+          if command -v openroad >/dev/null 2>&1; then
+            openroad -version
+          else
+            echo "::warning::OpenROAD is not installed; physical design was not run"
+          fi
+
+      - name: Finish validation
+        run: echo "All configured advisor validation checks passed."
