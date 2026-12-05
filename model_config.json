@@ -1,0 +1,50 @@
+{
+  "fir_features": [
+    "cell_count",
+    "sequential_cell_count",
+    "combinational_cell_count",
+    "buffer_inverter_count",
+    "other_cell_count",
+    "unique_cell_type_count",
+    "netname_count",
+    "total_net_bits",
+    "port_bit_count",
+    "avg_bit_fanout",
+    "max_bit_fanout",
+    "std_bit_fanout",
+    "netlist_area_um2",
+    "utilization",
+    "clock_period_ns"
+  ],
+  "systolic_features": [
+    "sequential_cell_count",
+    "avg_fanout",
+    "max_fanout",
+    "logic_depth",
+    "pin_density",
+    "utilization",
+    "clock_period_ns"
+  ],
+  "fir_utilization_levels": [
+    30.0,
+    40.0,
+    50.0,
+    60.0,
+    70.0,
+    80.0
+  ],
+  "fir_clock_period_levels_ns": [
+    5.0,
+    7.5,
+    10.0,
+    12.5
+  ],
+  "tns_scale_ns": 472.51,
+  "joint_score_weights": {
+    "congestion": 0.5,
+    "wns": 0.35,
+    "tns": 0.15
+  },
+  "critical_path_delay_definition": "clock_period_ns - wns_setup_ns",
+  "data_note": "FIR utilization and place_density are perfectly paired in this dataset; their effects are not independently identifiable."
+}

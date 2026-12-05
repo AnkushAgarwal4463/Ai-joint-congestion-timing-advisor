@@ -1,0 +1,18 @@
+check,result,detail
+Tcl interpreter available,PASS,/usr/bin/tclsh
+loads advice and computes joint flags,PASS,"LOAD|timing|1|0
+"
+rejects runtime/advice derate mismatch,PASS,"DERATE_REJECTED|GRT_ADJ does not match the derate used to generate advice
+"
+"hostile text is data, not executable Tcl",PASS,"Read back 5 reasons; expected 5. Output: R|W3B1dHMgSU5KRUNURURd
+R|JGVudihIT01FKQ==
+R|cXVvdGVzICIgYnJhY2VzIHt9IHNsYXNoIFw=
+R|YWNjZW50IMOpIGFuZCBldXJvIOKCrCBhbmQgQ0pLIOS4reaWhw==
+R|ZW1vamkgPw==
+"
+rejects unsupported schema version,PASS,"REJECTED|advice is missing key 'design'
+"
+all generated advice files validate,PASS,"576/576 passed; 0 failed.
+COUNT|576|0
+"
+Python filename format is deterministic,PASS,advice_fir_filter_t12_dw16_u40_c10_d0p8.tcl
