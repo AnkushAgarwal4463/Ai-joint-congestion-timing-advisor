@@ -181,6 +181,26 @@ proc fir_ai_advice_path {dir design util clock derate} {
 proc fir_ai_advise_from_tcl {path} {
     set a [fir_ai_load_advice $path]
 
+    # Never apply advice generated for a different design/floorplan/clock.
+    foreach v {DESIGN_ID UTIL} {
+        if {![info exists ::env($v)] || $::env($v) eq ""} {
+            error "missing environment variable $v required to validate advice"
+        }
+    }
+    set runtime_clock [fir_ai_env AI_CLOCK_PERIOD         [fir_ai_env CLK_PERIOD [fir_ai_env CLOCK_PERIOD ""]]]
+    if {$runtime_clock eq ""} {
+        error "clock period is unavailable; set CLK_PERIOD or AI_CLOCK_PERIOD"
+    }
+    if {[dict get $a design] ne $::env(DESIGN_ID)} {
+        error "advice design '[dict get $a design]' does not match runtime DESIGN_ID '$::env(DESIGN_ID)'"
+    }
+    if {abs(double([dict get $a utilization]) - double($::env(UTIL))) > 1.0e-9} {
+        error "advice utilization does not match runtime UTIL"
+    }
+    if {abs(double([dict get $a clock_period_ns]) - double($runtime_clock)) > 1.0e-9} {
+        error "advice clock period does not match runtime clock"
+    }
+
     # Advice is generated for a specific derate. Require the runtime setting
     # to match, so a different derate cannot silently reuse a stale recommendation.
     set runtime_derate [fir_ai_env GRT_ADJ 0]
