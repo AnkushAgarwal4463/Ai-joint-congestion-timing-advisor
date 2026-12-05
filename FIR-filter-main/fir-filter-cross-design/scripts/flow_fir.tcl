@@ -372,32 +372,52 @@ if {$floorplan_mode eq "fixed" && $core_util_fraction ne ""} {
 
 fir_log "PLACEMENT_DENSITY_USED: [format %.4f $place_density]"
 
-# Optional AI-assisted congestion advice (scripts/ai_congestion_advisor.tcl).
-# Active only when AI_PREDICTION_FILE points to the model's prediction CSV.
-# The prediction must come from pre-placement information only.
-set ai_routability 0
+# Optional joint congestion + timing advisor.
+# AI_MODE=0 is the untouched baseline. AI_MODE=1 requires a matching
+# schema-v3 advice file and fails closed if the file/configuration is wrong.
+set ai_mode [fir_env AI_MODE 0]
+if {$ai_mode ni {0 1}} {
+    error "AI_MODE must be 0 or 1"
+}
+set ai_gp_args {}
+set ai_advice_loaded 0
 
-if {[info exists ::env(AI_PREDICTION_FILE)] && $::env(AI_PREDICTION_FILE) ne ""} {
-
-    set ai_min_density 0.0
-
-    if {$core_util_fraction ne ""} {
-        set ai_min_density [expr {min(1.0, $core_util_fraction + 0.05)}]
+if {$ai_mode == 1} {
+    if {$floorplan_mode ne "utilization"} {
+        error "AI_MODE=1 currently requires FLOORPLAN_MODE=utilization; fixed-floorplan advice is not supported"
+    }
+    if {![info exists ::env(AI_ADVISOR_TCL)] || $::env(AI_ADVISOR_TCL) eq ""} {
+        error "AI_MODE=1 requires AI_ADVISOR_TCL"
+    }
+    if {![file readable $::env(AI_ADVISOR_TCL)]} {
+        error "AI advisor Tcl is not readable: $::env(AI_ADVISOR_TCL)"
+    }
+    if {![info exists ::env(AI_ADVICE_TCL)] &&
+        (![info exists ::env(AI_ADVICE_DIR)] || $::env(AI_ADVICE_DIR) eq "")} {
+        error "AI_MODE=1 requires AI_ADVICE_DIR or AI_ADVICE_TCL"
     }
 
     if {[catch {
-        source [file join [file dirname [info script]] ai_congestion_advisor.tcl]
-        set ai_advice [fir_ai_advise $::env(AI_PREDICTION_FILE) $place_density $ai_min_density]
+        source $::env(AI_ADVISOR_TCL)
+        set ai_advice [fir_ai_advise_auto]
+        set ai_gp_args [fir_ai_global_placement_args $ai_advice]
     } ai_error]} {
-        fir_log "WARNING: AI advisor unavailable, using unchanged settings: $ai_error"
-    } else {
-        set place_density [dict get $ai_advice density]
-        set ai_routability [dict get $ai_advice routability]
-
-        fir_log "AI_ADVICE_LEVEL: [dict get $ai_advice level]"
-        fir_log "AI_ADVICE_MESSAGE: [dict get $ai_advice message]"
-        fir_log "PLACEMENT_DENSITY_USED: [format %.4f $place_density]"
+        fir_log "ERROR: Joint AI advisor failed: $ai_error"
+        fir_status "FAILED" $::fir_last_completed_stage
+        error "joint AI advisor failed: $ai_error"
     }
+    set ai_advice_loaded 1
+    fir_log "AI_MODE: enabled"
+    fir_log "AI_ADVICE_FILE: [expr {[info exists ::env(AI_ADVICE_TCL)] && $::env(AI_ADVICE_TCL) ne "" ? $::env(AI_ADVICE_TCL) : "selected from AI_ADVICE_DIR"}]"
+    foreach key {design utilization clock_period_ns derate predicted_usage_percent predicted_busiest_layer_usage_percent predicted_wns_ns predicted_tns_ns predicted_critical_path_delay_ns recommended_utilization recommended_place_density timing_feasible congestion_verdict verdict level} {
+        if {[dict exists $ai_advice $key]} {
+            fir_log "AI_${key}: [dict get $ai_advice $key]"
+        }
+    }
+    fir_log "AI_GLOBAL_PLACEMENT_ARGS: $ai_gp_args"
+    fir_log "AI_NOTE: recommendations are advisory; recommended utilization/density are logged, not silently substituted into the initialized floorplan"
+} else {
+    fir_log "AI_MODE: disabled (baseline placement)"
 }
 
 # ------------------------------------------------------------
@@ -413,15 +433,15 @@ fir_step "place_io_pins" [list place_pins \
 # ------------------------------------------------------------
 
 set gp_args [list -density $place_density]
-
-if {$ai_routability} {
-    lappend gp_args -routability_driven
+if {$ai_mode == 1} {
+    lappend gp_args {*}$ai_gp_args
 }
 
 if {[catch {fir_step "global_placement" [list global_placement {*}$gp_args]} gp_msg]} {
-    if {$ai_routability} {
-        fir_log "WARNING: routability-driven placement failed ($gp_msg); retrying without it"
+    if {$ai_mode == 1 && [llength $ai_gp_args] > 0} {
+        fir_log "WARNING: AI-assisted global placement options failed ($gp_msg); retrying baseline placement options"
         fir_step "global_placement" [list global_placement -density $place_density]
+        fir_log "AI_PLACEMENT_FALLBACK: true"
     } else {
         error $gp_msg
     }
