@@ -1879,8 +1879,29 @@ jobs:
       - name: Check Tcl files are syntactically complete
         run: |
           set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends tcl
+
+          # GitHub-hosted Ubuntu runners normally include sudo and apt-get.
+          # Handle root/container environments too, and fail with a clear
+          # diagnostic instead of an unexplained exit code 127.
+          if ! command -v tclsh >/dev/null 2>&1; then
+            if ! command -v apt-get >/dev/null 2>&1; then
+              echo "::error::tclsh is missing and apt-get is unavailable to install Tcl."
+              exit 1
+            fi
+
+            if [ "$(id -u)" -eq 0 ]; then
+              apt-get update
+              DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends tcl
+            elif command -v sudo >/dev/null 2>&1; then
+              sudo apt-get update
+              sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends tcl
+            else
+              echo "::error::Tcl is missing and neither root access nor sudo is available."
+              exit 1
+            fi
+          fi
+
+          command -v tclsh
 
           while IFS= read -r -d '' file; do
             echo "Checking Tcl completeness: $file"
