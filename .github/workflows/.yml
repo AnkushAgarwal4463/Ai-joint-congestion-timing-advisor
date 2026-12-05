@@ -443,7 +443,7 @@ jobs:
       GRT_SWEEP_VALUES: ${{ matrix.sweep_values }}
 
       ENABLE_REPAIR_TIMING: "0"
-      AI_MODE: "0"
+      AI_MODE: "1"
 
     steps: &fir_physical_steps
       - name: Check out repository
