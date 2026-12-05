@@ -30,6 +30,12 @@ export CORE_AREA_SCALE="${CORE_AREA_SCALE:-1.0}"
 #                 UTIL and CORE_AREA_SCALE are IGNORED in this mode.
 export FLOORPLAN_MODE="${FLOORPLAN_MODE:-utilization}"
 
+# Joint AI advisor is opt-in. Paths are relative to this FIR project directory.
+# Expected repository layout: ../ai_joint_advisor.tcl and ../tcl/advice_*.tcl
+export AI_MODE="${AI_MODE:-0}"
+export AI_ADVISOR_TCL="${AI_ADVISOR_TCL:-../ai_joint_advisor.tcl}"
+export AI_ADVICE_DIR="${AI_ADVICE_DIR:-../tcl}"
+
 # Fixed floorplan dimensions (microns)
 export DIE_WIDTH="${DIE_WIDTH:-250}"
 export DIE_HEIGHT="${DIE_HEIGHT:-250}"
@@ -60,6 +66,32 @@ case "$FLOORPLAN_MODE" in
     utilization|fixed) ;;
     *) echo "ERROR: FLOORPLAN_MODE must be utilization or fixed."; exit 2 ;;
 esac
+
+[[ "$AI_MODE" == 0 || "$AI_MODE" == 1 ]] || {
+    echo "ERROR: AI_MODE must be 0 or 1."
+    exit 2
+}
+
+if [[ "$AI_MODE" == 1 ]]; then
+    [[ "$FLOORPLAN_MODE" == utilization ]] || {
+        echo "ERROR: AI_MODE=1 currently supports FLOORPLAN_MODE=utilization only."
+        exit 2
+    }
+    [[ -s "$AI_ADVISOR_TCL" ]] || {
+        echo "ERROR: AI advisor Tcl not found: $AI_ADVISOR_TCL"
+        exit 2
+    }
+    [[ -d "$AI_ADVICE_DIR" || -n "${AI_ADVICE_TCL:-}" ]] || {
+        echo "ERROR: AI advice directory not found: $AI_ADVICE_DIR"
+        exit 2
+    }
+    if [[ -n "${AI_ADVICE_TCL:-}" ]]; then
+        [[ -s "$AI_ADVICE_TCL" ]] || {
+            echo "ERROR: AI advice Tcl not found: $AI_ADVICE_TCL"
+            exit 2
+        }
+    fi
+fi
 
 if ! [[ "$TAPS" =~ ^[0-9]+$ ]] || (( TAPS < 4 || TAPS > 32 || TAPS % 4 != 0 )); then
     echo "ERROR: TAPS must be a multiple of 4 between 4 and 32."
@@ -152,9 +184,20 @@ case "$FLOORPLAN_MODE" in
             exit 2
         }
 
-        export PLACE_DENSITY
-        PLACE_DENSITY="$(awk -v u="$FLOORPLAN_UTIL" \
-            'BEGIN { printf "%.4f", u / 100.0 }')"
+        # Preserve an explicit user override. Otherwise derive the default
+        # target from the effective floorplan utilization as before.
+        if [[ -z "${PLACE_DENSITY:-}" ]]; then
+            export PLACE_DENSITY
+            PLACE_DENSITY="$(awk -v u="$FLOORPLAN_UTIL" \
+                'BEGIN { printf "%.4f", u / 100.0 }')"
+        else
+            awk -v d="$PLACE_DENSITY" \
+                'BEGIN { exit !(d ~ /^[0-9]+([.][0-9]+)?$/ && d > 0 && d <= 1) }' || {
+                echo "ERROR: PLACE_DENSITY override must be > 0 and <= 1."
+                exit 2
+            }
+            export PLACE_DENSITY
+        fi
 
         export CORE_AREA_UM2=""
         export CORE_WIDTH_UM=""
@@ -211,7 +254,7 @@ case "$FLOORPLAN_MODE" in
         # Requested placement target. The Tcl flow raises it if it is
         # below the measured core utilization and logs the value used.
 
-        export PLACE_DENSITY="$FIXED_PLACE_DENSITY"
+        export PLACE_DENSITY="${PLACE_DENSITY:-$FIXED_PLACE_DENSITY}"
 
         awk -v d="$PLACE_DENSITY" \
             'BEGIN { exit !(d > 0 && d <= 1) }' || {
@@ -311,6 +354,9 @@ printf '%s\n' \
     "ENABLE_REPAIR_TIMING=$ENABLE_REPAIR_TIMING" \
     "ROUTE_LAYERS=${ROUTE_MIN_LAYER}-${ROUTE_MAX_LAYER}" \
     "GRT_ADJ=$GRT_ADJ" \
+    "AI_MODE=$AI_MODE" \
+    "AI_ADVISOR_TCL=$AI_ADVISOR_TCL" \
+    "AI_ADVICE_DIR=$AI_ADVICE_DIR" \
     "RUN_TAG=$RUN_TAG"
 
 if [[ "$FLOORPLAN_MODE" == "fixed" ]]; then
@@ -583,6 +629,11 @@ data = {
     "route_max_layer": os.environ["ROUTE_MAX_LAYER"],
     "grt_layer_adjustment": float(os.environ["GRT_ADJ"]),
 
+    "ai_mode": os.environ.get("AI_MODE", "0"),
+    "ai_advisor_tcl": os.environ.get("AI_ADVISOR_TCL", "") if os.environ.get("AI_MODE", "0") == "1" else None,
+    "ai_advice_dir": os.environ.get("AI_ADVICE_DIR", "") if os.environ.get("AI_MODE", "0") == "1" else None,
+    "ai_advice_tcl": os.environ.get("AI_ADVICE_TCL", "") if os.environ.get("AI_MODE", "0") == "1" else None,
+
     "netlist_verilog": os.environ["NETLIST"],
     "netlist_json": os.environ["NETLIST_JSON"],
     "sdc_file": os.environ["SDC"],
@@ -605,6 +656,8 @@ export CORE_LL_X CORE_LL_Y CORE_UR_X CORE_UR_Y
 export CORE_AREA_UM2 CORE_WIDTH_UM CORE_HEIGHT_UM
 export FIXED_PLACE_DENSITY
 export ROUTE_MIN_LAYER ROUTE_MAX_LAYER GRT_ADJ
+export AI_MODE AI_ADVISOR_TCL AI_ADVICE_DIR
+export AI_ADVICE_TCL
 
 # ------------------------------------------------------------
 # 11. Run OpenROAD
