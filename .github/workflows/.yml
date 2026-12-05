@@ -61,14 +61,14 @@ on:
 
   push:
     paths:
-      - "fir-filter-cross-design/rtl/**"
-      - "fir-filter-cross-design/tb/**"
-      - "fir-filter-cross-design/scripts/**"
-      - "fir-filter-cross-design/constraints/**"
-      - "fir-filter-cross-design/config/**"
-      - "fir-filter-cross-design/Makefile"
-      - "fir-filter-cross-design/README.md"
-      - "fir-filter-cross-design/environment.yml"
+      - "FIR-filter-main/fir-filter-cross-design/rtl/**"
+      - "FIR-filter-main/fir-filter-cross-design/tb/**"
+      - "FIR-filter-main/fir-filter-cross-design/scripts/**"
+      - "FIR-filter-main/fir-filter-cross-design/constraints/**"
+      - "FIR-filter-main/fir-filter-cross-design/config/**"
+      - "FIR-filter-main/fir-filter-cross-design/Makefile"
+      - "FIR-filter-main/fir-filter-cross-design/README.md"
+      - "FIR-filter-main/fir-filter-cross-design/environment.yml"
       - ".github/workflows/fir-physical-design.yml"
       - "ai_joint_advisor.tcl"
       - "model_config.json"
@@ -79,14 +79,14 @@ on:
 
   pull_request:
     paths:
-      - "fir-filter-cross-design/rtl/**"
-      - "fir-filter-cross-design/tb/**"
-      - "fir-filter-cross-design/scripts/**"
-      - "fir-filter-cross-design/constraints/**"
-      - "fir-filter-cross-design/config/**"
-      - "fir-filter-cross-design/Makefile"
-      - "fir-filter-cross-design/README.md"
-      - "fir-filter-cross-design/environment.yml"
+      - "FIR-filter-main/fir-filter-cross-design/rtl/**"
+      - "FIR-filter-main/fir-filter-cross-design/tb/**"
+      - "FIR-filter-main/fir-filter-cross-design/scripts/**"
+      - "FIR-filter-main/fir-filter-cross-design/constraints/**"
+      - "FIR-filter-main/fir-filter-cross-design/config/**"
+      - "FIR-filter-main/fir-filter-cross-design/Makefile"
+      - "FIR-filter-main/fir-filter-cross-design/README.md"
+      - "FIR-filter-main/fir-filter-cross-design/environment.yml"
       - ".github/workflows/fir-physical-design.yml"
       - "ai_joint_advisor.tcl"
       - "model_config.json"
@@ -100,7 +100,7 @@ permissions:
 
 defaults:
   run:
-    working-directory: fir-filter-cross-design
+    working-directory: FIR-filter-main/fir-filter-cross-design
     shell: bash -el {0}
 
 concurrency:
@@ -117,7 +117,6 @@ env:
   SINGLE_DIE_SIZE: ${{ inputs.die_size_um || '230' }}
   SINGLE_GRT_ADJ: ${{ inputs.grt_adj || '0' }}
   SINGLE_GRT_SWEEP_VALUES: ${{ inputs.grt_sweep_values || '' }}
-
   SWEEP_CORE_AREA_SCALE: "1.0"
 
 jobs:
@@ -176,7 +175,7 @@ jobs:
       - name: Set up Python and EDA environment
         uses: mamba-org/setup-micromamba@v2
         with:
-          environment-file: ${{ github.workspace }}/fir-filter-cross-design/environment.yml
+          environment-file: ${{ github.workspace }}/FIR-filter-main/fir-filter-cross-design/environment.yml
           environment-name: fir-pd-flow
           cache-environment: true
           init-shell: bash
@@ -458,7 +457,7 @@ jobs:
       - name: Set up Python and EDA environment
         uses: mamba-org/setup-micromamba@v2
         with:
-          environment-file: ${{ github.workspace }}/fir-filter-cross-design/environment.yml
+          environment-file: ${{ github.workspace }}/FIR-filter-main/fir-filter-cross-design/environment.yml
           environment-name: fir-pd-flow
           cache-environment: true
           init-shell: bash
@@ -631,8 +630,8 @@ jobs:
         with:
           name: fir-config-${{ matrix.tag }}
           path: |
-            fir-filter-cross-design/fir_project/runs/**
-            fir-filter-cross-design/fir_project/matrix-status/**
+            FIR-filter-main/fir-filter-cross-design/fir_project/runs/**
+            FIR-filter-main/fir-filter-cross-design/fir_project/matrix-status/**
           if-no-files-found: warn
           retention-days: 14
 
@@ -798,7 +797,7 @@ jobs:
           set -euo pipefail
 
           python3 -m compileall -q \
-            fir-filter-cross-design/scripts
+            FIR-filter-main/fir-filter-cross-design/scripts
 
           echo "Python syntax checks passed."
 
@@ -840,7 +839,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           pattern: fir-config-*
-          path: fir-filter-cross-design/artifacts
+          path: FIR-filter-main/fir-filter-cross-design/artifacts
           merge-multiple: false
           if-no-artifact-found: warn
 
@@ -902,16 +901,16 @@ jobs:
         with:
           name: fir-ml-dataset-${{ github.run_number }}
           path: |
-            fir-filter-cross-design/fir_dataset.csv
-            fir-filter-cross-design/fir_dataset_columns.json
+            FIR-filter-main/fir-filter-cross-design/fir_dataset.csv
+            FIR-filter-main/fir-filter-cross-design/fir_dataset_columns.json
           if-no-files-found: error
           retention-days: 30
 
       - name: Upload combined CSV
-        if: ${{ success() && hashFiles('fir-filter-cross-design/combined_fir_features.csv') != '' }}
+        if: ${{ success() && hashFiles('FIR-filter-main/fir-filter-cross-design/combined_fir_features.csv') != '' }}
         uses: actions/upload-artifact@v4
         with:
           name: fir-combined-results-${{ github.run_number }}
-          path: fir-filter-cross-design/combined_fir_features.csv
+          path: FIR-filter-main/fir-filter-cross-design/combined_fir_features.csv
           if-no-files-found: error
           retention-days: 14
