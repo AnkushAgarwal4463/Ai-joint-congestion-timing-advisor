@@ -355,9 +355,8 @@ if {$core_util_fraction ne "" && $core_util_fraction >= 0.97} {
 }
 
 # Global placement cannot meet a target density below the core
-# utilization. In fixed mode the requested density is therefore raised
-# when necessary, and the value actually used is logged.
-# Utilization mode keeps the original PLACE_DENSITY behaviour.
+# utilization. Enforce a small safety margin when a recommendation is used.
+# Baseline mode retains the original PLACE_DENSITY behaviour.
 
 set place_density $::env(PLACE_DENSITY)
 
@@ -370,7 +369,7 @@ if {$floorplan_mode eq "fixed" && $core_util_fraction ne ""} {
     }
 }
 
-fir_log "PLACEMENT_DENSITY_USED: [format %.4f $place_density]"
+fir_log "PLACEMENT_DENSITY_INITIAL: [format %.4f $place_density]"
 
 # Optional joint congestion + timing advisor.
 # AI_MODE=0 is the untouched baseline. AI_MODE=1 requires a matching
@@ -382,6 +381,8 @@ if {$ai_mode ni {0 1}} {
 set ai_gp_args {}
 set ai_advice_loaded 0
 set ai_placement_status "BASELINE"
+set ai_density_applied 0
+set ai_recommended_density ""
 
 if {$ai_mode == 1} {
     if {$floorplan_mode ne "utilization"} {
@@ -425,10 +426,46 @@ if {$ai_mode == 1} {
         }
     }
     fir_log "AI_GLOBAL_PLACEMENT_ARGS: $ai_gp_args"
-    fir_log "AI_NOTE: recommendations are advisory; recommended utilization/density are logged, not silently substituted into the initialized floorplan"
+
+    # Apply the advisor's recommended placement density only in AI mode.
+    # Floorplan utilization remains unchanged because it determines the core
+    # geometry and the current advice package is keyed to the requested UTIL.
+    if {[dict exists $ai_advice recommended_place_density] &&
+        [dict get $ai_advice recommended_place_density] ne ""} {
+        set candidate_density [dict get $ai_advice recommended_place_density]
+        if {![string is double -strict $candidate_density] ||
+            $candidate_density <= 0 || $candidate_density > 1} {
+            error "AI recommended_place_density must satisfy 0 < value <= 1"
+        }
+
+        set ai_recommended_density $candidate_density
+        set place_density [expr {double($candidate_density)}]
+
+        # Avoid asking the placer for a density below measured core utilization.
+        if {$core_util_fraction ne ""} {
+            set min_ai_density [expr {min(1.0, $core_util_fraction + 0.05)}]
+            if {$place_density < $min_ai_density} {
+                fir_log "AI_DENSITY_ADJUSTED: recommendation [format %.4f $place_density] raised to [format %.4f $min_ai_density] to stay above measured core utilization"
+                set place_density $min_ai_density
+            }
+        }
+        set ai_density_applied 1
+        fir_log "AI_RECOMMENDED_PLACE_DENSITY: [format %.4f $ai_recommended_density]"
+        fir_log "AI_PLACE_DENSITY_APPLIED: true"
+    } else {
+        fir_log "AI_PLACE_DENSITY_APPLIED: false (no usable density recommendation)"
+    }
+
+    if {[dict exists $ai_advice recommended_utilization] &&
+        [dict get $ai_advice recommended_utilization] ne ""} {
+        fir_log "AI_RECOMMENDED_UTILIZATION_ADVISORY_ONLY: [dict get $ai_advice recommended_utilization]"
+    }
+    fir_log "AI_NOTE: recommended placement density is applied when present; recommended utilization remains advisory-only because it changes floorplan geometry"
 } else {
     fir_log "AI_MODE: disabled (baseline placement)"
 }
+
+fir_log "PLACEMENT_DENSITY_USED: [format %.4f $place_density]"
 
 # ------------------------------------------------------------
 # 7. Top-level I/O pin placement
@@ -446,7 +483,7 @@ set gp_args [list -density $place_density]
 if {$ai_mode == 1} {
     lappend gp_args {*}$ai_gp_args
 
-    if {[llength $ai_gp_args] == 0} {
+    if {[llength $ai_gp_args] == 0 && !$ai_density_applied} {
         set ai_placement_status "AI_NOOP"
     } else {
         set ai_placement_status "AI_APPLIED"
