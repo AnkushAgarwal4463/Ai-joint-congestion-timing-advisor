@@ -381,10 +381,20 @@ if {$ai_mode ni {0 1}} {
 }
 set ai_gp_args {}
 set ai_advice_loaded 0
+set ai_placement_status "BASELINE"
 
 if {$ai_mode == 1} {
     if {$floorplan_mode ne "utilization"} {
         error "AI_MODE=1 currently requires FLOORPLAN_MODE=utilization; fixed-floorplan advice is not supported"
+    }
+    # Current schema-v3 advice is keyed by requested UTIL, not by a scaled
+    # effective floorplan utilization. Do not run it against a different core.
+    if {![info exists ::env(CORE_AREA_SCALE)] ||
+        abs(double($::env(CORE_AREA_SCALE)) - 1.0) > 1.0e-9} {
+        error "AI_MODE=1 requires CORE_AREA_SCALE=1.0 with the current schema-v3 advice package"
+    }
+    if {abs(double($::env(FLOORPLAN_UTIL)) - double($::env(UTIL))) > 1.0e-9} {
+        error "AI_MODE=1 requires FLOORPLAN_UTIL to equal requested UTIL"
     }
     if {![info exists ::env(AI_ADVISOR_TCL)] || $::env(AI_ADVISOR_TCL) eq ""} {
         error "AI_MODE=1 requires AI_ADVISOR_TCL"
@@ -392,22 +402,9 @@ if {$ai_mode == 1} {
     if {![file readable $::env(AI_ADVISOR_TCL)]} {
         error "AI advisor Tcl is not readable: $::env(AI_ADVISOR_TCL)"
     }
-    set advice_tcl ""
-    set advice_dir ""
-    if {[info exists ::env(AI_ADVICE_TCL)]} {
-        set advice_tcl $::env(AI_ADVICE_TCL)
-    }
-    if {[info exists ::env(AI_ADVICE_DIR)]} {
-        set advice_dir $::env(AI_ADVICE_DIR)
-    }
-    if {$advice_tcl eq "" && $advice_dir eq ""} {
+    if {![info exists ::env(AI_ADVICE_TCL)] &&
+        (![info exists ::env(AI_ADVICE_DIR)] || $::env(AI_ADVICE_DIR) eq "")} {
         error "AI_MODE=1 requires AI_ADVICE_DIR or AI_ADVICE_TCL"
-    }
-    if {$advice_tcl ne "" && ![file readable $advice_tcl]} {
-        error "AI advice Tcl is not readable: $advice_tcl"
-    }
-    if {$advice_tcl eq "" && ![file isdirectory $advice_dir]} {
-        error "AI advice directory does not exist: $advice_dir"
     }
 
     if {[catch {
@@ -422,7 +419,7 @@ if {$ai_mode == 1} {
     set ai_advice_loaded 1
     fir_log "AI_MODE: enabled"
     fir_log "AI_ADVICE_FILE: [expr {[info exists ::env(AI_ADVICE_TCL)] && $::env(AI_ADVICE_TCL) ne "" ? $::env(AI_ADVICE_TCL) : "selected from AI_ADVICE_DIR"}]"
-    foreach key {design utilization clock_period_ns derate predicted_usage_percent predicted_busiest_layer_usage_percent predicted_wns_ns predicted_tns_ns predicted_critical_path_delay_ns recommended_utilization recommended_place_density timing_feasible congestion_verdict verdict level} {
+    foreach key {design utilization clock_period_ns derate predicted_usage_percent predicted_busiest_layer_usage_percent predicted_resource_tracks predicted_demand_tracks predicted_wns_ns predicted_tns_ns predicted_critical_path_delay_ns recommended_utilization recommended_place_density joint_score timing_feasible min_wns_ns min_tns_ns congestion_verdict verdict level timing_driven routability_driven} {
         if {[dict exists $ai_advice $key]} {
             fir_log "AI_${key}: [dict get $ai_advice $key]"
         }
@@ -448,16 +445,26 @@ fir_step "place_io_pins" [list place_pins \
 set gp_args [list -density $place_density]
 if {$ai_mode == 1} {
     lappend gp_args {*}$ai_gp_args
+
+    if {[llength $ai_gp_args] == 0} {
+        set ai_placement_status "AI_NOOP"
+    } else {
+        set ai_placement_status "AI_APPLIED"
+    }
 }
 
-if {[catch {fir_step "global_placement" [list global_placement {*}$gp_args]} gp_msg]} {
-    if {$ai_mode == 1 && [llength $ai_gp_args] > 0} {
-        fir_log "WARNING: AI-assisted global placement options failed ($gp_msg); retrying baseline placement options"
-        fir_step "global_placement" [list global_placement -density $place_density]
-        fir_log "AI_PLACEMENT_FALLBACK: true"
-    } else {
-        error $gp_msg
-    }
+# Do not silently retry a failed AI placement without its flags. That would
+# turn a failed AI experiment into an apparently successful baseline run.
+# A valid no-op is different: the advisor deliberately returned no flags.
+fir_log "GLOBAL_PLACEMENT_COMMAND: global_placement $gp_args"
+fir_log "AI_PLACEMENT_STATUS: $ai_placement_status"
+fir_log "PLACEMENT_DENSITY_USED: [format %.4f $place_density]"
+fir_step "global_placement" [list global_placement {*}$gp_args]
+
+if {$ai_mode == 1} {
+    fir_log "AI_PLACEMENT_APPLIED: [expr {$ai_placement_status eq "AI_APPLIED" ? "true" : "false"}]"
+    fir_log "AI_PLACEMENT_NOOP: [expr {$ai_placement_status eq "AI_NOOP" ? "true" : "false"}]"
+    fir_log "AI_PLACEMENT_FALLBACK: false"
 }
 
 # ------------------------------------------------------------
