@@ -317,7 +317,7 @@ proc fir_ai_advise_auto {} {
     foreach v {DESIGN_ID UTIL} {
         if {![info exists ::env($v)] || $::env($v) eq ""} {
             error "missing environment variable $v"
-        }
+        } 
     }
 
     set clock [fir_ai_env AI_CLOCK_PERIOD \
