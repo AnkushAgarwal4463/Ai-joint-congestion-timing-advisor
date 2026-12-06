@@ -30,11 +30,12 @@ export CORE_AREA_SCALE="${CORE_AREA_SCALE:-1.0}"
 #                 UTIL and CORE_AREA_SCALE are IGNORED in this mode.
 export FLOORPLAN_MODE="${FLOORPLAN_MODE:-utilization}"
 
-# Joint AI advisor is opt-in. Paths are relative to this FIR project directory.
-# Expected repository layout: ../ai_joint_advisor.tcl and ../tcl/advice_*.tcl
+# Joint AI advisor. Resolve defaults from the repository root because this
+# script runs from FIR-filter-main/fir-filter-cross-design (two levels down).
 export AI_MODE="${AI_MODE:-0}"
-export AI_ADVISOR_TCL="${AI_ADVISOR_TCL:-../ai_joint_advisor.tcl}"
-export AI_ADVICE_DIR="${AI_ADVICE_DIR:-../tcl}"
+REPO_ROOT="$(cd "$PROJECT_DIR/../.." && pwd)"
+export AI_ADVISOR_TCL="${AI_ADVISOR_TCL:-$REPO_ROOT/ai_joint_advisor.tcl}"
+export AI_ADVICE_DIR="${AI_ADVICE_DIR:-$REPO_ROOT/tcl}"
 
 # Fixed floorplan dimensions (microns)
 export DIE_WIDTH="${DIE_WIDTH:-250}"
@@ -81,10 +82,12 @@ if [[ "$AI_MODE" == 1 ]]; then
         echo "ERROR: AI advisor Tcl not found: $AI_ADVISOR_TCL"
         exit 2
     }
-    [[ -d "$AI_ADVICE_DIR" || -n "${AI_ADVICE_TCL:-}" ]] || {
-        echo "ERROR: AI advice directory not found: $AI_ADVICE_DIR"
-        exit 2
-    }
+    if [[ -z "${AI_ADVICE_TCL:-}" ]]; then
+        [[ -d "$AI_ADVICE_DIR" ]] || {
+            echo "ERROR: AI advice directory not found: $AI_ADVICE_DIR"
+            exit 2
+        }
+    fi
     if [[ -n "${AI_ADVICE_TCL:-}" ]]; then
         [[ -s "$AI_ADVICE_TCL" ]] || {
             echo "ERROR: AI advice Tcl not found: $AI_ADVICE_TCL"
@@ -323,6 +326,23 @@ fi
 }
 
 export DESIGN_ID="fir_filter_t${TAPS}_dw${DATA_WIDTH}"
+
+# The committed advisor package contains schema-v3 advice for widths 8/16/24,
+# utilization 30..80, clocks 5/7.5/10/12.5 ns, and GRT derate 0.
+# Fail before synthesis if this exact operating point has no matching advice.
+if [[ "$AI_MODE" == "1" && -z "${AI_ADVICE_TCL:-}" ]]; then
+    ADVICE_CLOCK_TAG="$(awk -v v="$CLK_PERIOD" 'BEGIN { printf "%g", v + 0 }')"
+    ADVICE_CLOCK_TAG="${ADVICE_CLOCK_TAG//./p}"
+    ADVICE_DERATE_TAG="$(awk -v v="$GRT_ADJ" 'BEGIN { printf "%g", v + 0 }')"
+    ADVICE_DERATE_TAG="${ADVICE_DERATE_TAG//./p}"
+    EXPECTED_AI_ADVICE="$AI_ADVICE_DIR/advice_${DESIGN_ID}_u${UTIL}_c${ADVICE_CLOCK_TAG}_d${ADVICE_DERATE_TAG}.tcl"
+    [[ -s "$EXPECTED_AI_ADVICE" ]] || {
+        echo "ERROR: No matching AI advice file for this configuration."
+        echo "Expected: $EXPECTED_AI_ADVICE"
+        echo "Available advice covers widths 8/16/24 and GRT_ADJ=0."
+        exit 2
+    }
+fi
 
 export RUN_DIR="fir_project/runs/${RUN_TAG}"
 
