@@ -22,7 +22,7 @@ on:
         description: "Data width (single mode)"
         required: true
         type: choice
-        options: ["8", "16", "24", "32", "40", "48"]
+        options: ["8", "16", "24"]
         default: "8"
 
       utilization:
@@ -38,19 +38,14 @@ on:
         default: "10.0"
 
       floorplan_mode:
-        description: "Floorplan mode (single mode)"
+        description: "AI advisor requires utilization-based floorplanning"
         required: true
         type: choice
-        options: [utilization, fixed]
+        options: [utilization]
         default: utilization
 
-      die_size_um:
-        description: "Square die side in um (fixed mode)"
-        required: false
-        default: "230"
-
       grt_adj:
-        description: "Main-run GRT capacity derating, 0 <= x < 1"
+        description: "Keep at 0: committed AI advice is generated for GRT_ADJ=0"
         required: false
         default: "0"
 
@@ -226,7 +221,7 @@ jobs:
           mode = os.environ["MODE"]
 
           allowed_taps = (4, 8, 12, 16, 20, 24, 28, 32)
-          allowed_widths = (8, 16, 24, 32, 40, 48)
+          allowed_widths = (8, 16, 24)
           allowed_utils = (30, 40, 50, 60, 70, 80)
           allowed_clocks = (5.0, 7.5, 10.0, 12.5)
 
@@ -304,6 +299,12 @@ jobs:
 
           if not math.isfinite(adj) or not 0 <= adj < 1:
               raise SystemExit("GRT_ADJ must satisfy 0 <= x < 1")
+
+          if mode == "single" and adj != 0:
+              raise SystemExit(
+                  "AI_MODE=1 currently has pre-generated advice only for GRT_ADJ=0; "
+                  "set grt_adj to 0. GRT capacity sweeps can still be run separately."
+              )
 
           sweep_values = parse_sweep_values(
               os.environ["SWEEP_VALUES_IN"]
@@ -444,6 +445,8 @@ jobs:
 
       ENABLE_REPAIR_TIMING: "0"
       AI_MODE: "1"
+      AI_ADVISOR_TCL: ${{ github.workspace }}/ai_joint_advisor.tcl
+      AI_ADVICE_DIR: ${{ github.workspace }}/tcl
 
     steps: &fir_physical_steps
       - name: Check out repository
@@ -502,7 +505,10 @@ jobs:
           chmod +x scripts/run_fir_flow.sh scripts/run_grt_sweep.sh
 
           test "$ENABLE_REPAIR_TIMING" = "0"
-          test "$AI_MODE" = "0"
+          test "$AI_MODE" = "1"
+          test "$FLOORPLAN_MODE" = "utilization"
+          test -s "$AI_ADVISOR_TCL"
+          test -d "$AI_ADVICE_DIR"
 
           (( ACC_WIDTH == DATA_WIDTH + COEFF_WIDTH + 8 ))
 
@@ -693,8 +699,7 @@ jobs:
 
   # ==================================================
   # JOINT AI ADVISOR FILE VALIDATION
-  # This validates the package; it does not enable it
-  # in the physical flow.
+  # The physical-design job uses this advisor and its pre-generated advice.
   # ==================================================
 
   ai-advisor-validation:
