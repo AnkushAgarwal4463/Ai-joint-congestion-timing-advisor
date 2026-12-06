@@ -1,3 +1,4 @@
+
 name: FIR Synthesis and Physical Design
 
 on:
@@ -7,51 +8,28 @@ on:
         description: "Choose full sweep or single configuration"
         required: true
         type: choice
-        options:
-          - sweep
-          - single
+        options: [single, sweep]
         default: single
 
       taps:
         description: "FIR taps (single mode)"
         required: true
         type: choice
-        options:
-          - "4"
-          - "8"
-          - "12"
-          - "16"
-          - "20"
-          - "24"
-          - "28"
-          - "32"
+        options: ["4", "8", "12", "16", "20", "24", "28", "32"]
         default: "8"
 
       data_width:
         description: "Data width (single mode)"
         required: true
         type: choice
-        options:
-          - "8"
-          - "16"
-          - "24"
-          - "32"
-          - "40"
-          - "48"
+        options: ["8", "16", "24"]
         default: "8"
 
       utilization:
-        description: "Target utilization (%) (single mode, utilization floorplan)"
+        description: "Target utilization (%) (single mode)"
         required: true
         type: choice
-        options:
-          - "20"
-          - "30"
-          - "40"
-          - "50"
-          - "60"
-          - "70"
-          - "80"
+        options: ["30", "40", "50", "60", "70", "80"]
         default: "40"
 
       clock_period:
@@ -60,48 +38,32 @@ on:
         default: "10.0"
 
       floorplan_mode:
-        description: "Floorplan mode (single mode)"
+        description: "AI advisor requires utilization-based floorplanning"
         required: true
         type: choice
-        options:
-          - utilization
-          - fixed
+        options: [utilization]
         default: utilization
 
-      die_size_um:
-        description: "Square die side in um (single mode, fixed floorplan only; core = die minus 5 um margin)"
-        required: false
-        default: "230"
-
       grt_adj:
-        description: "GRT capacity derating 0 <= x < 1 for the main run (single mode)"
+        description: "Keep at 0: committed AI advice is generated for GRT_ADJ=0"
         required: false
         default: "0"
 
       grt_sweep_values:
-        description: "Space-separated GRT derating values to sweep on the saved placement (single mode; blank = no sweep)"
+        description: "Optional GRT sweep values, space-separated; blank disables"
         required: false
-        default: "0 0.5 0.7 0.8 0.9 0.95"
-
-      comparison_mode:
-        description: "Run baseline and AI advisor for each configuration, or run AI only"
-        required: true
-        type: choice
-        options:
-          - baseline_vs_ai
-          - ai_only
-        default: baseline_vs_ai
+        default: ""
 
   push:
     paths:
-      - "fir-filter-cross-design/rtl/**"
-      - "fir-filter-cross-design/tb/**"
-      - "fir-filter-cross-design/scripts/**"
-      - "fir-filter-cross-design/constraints/**"
-      - "fir-filter-cross-design/config/**"
-      - "fir-filter-cross-design/Makefile"
-      - "fir-filter-cross-design/README.md"
-      - "fir-filter-cross-design/environment.yml"
+      - "FIR-filter-main/fir-filter-cross-design/rtl/**"
+      - "FIR-filter-main/fir-filter-cross-design/tb/**"
+      - "FIR-filter-main/fir-filter-cross-design/scripts/**"
+      - "FIR-filter-main/fir-filter-cross-design/constraints/**"
+      - "FIR-filter-main/fir-filter-cross-design/config/**"
+      - "FIR-filter-main/fir-filter-cross-design/Makefile"
+      - "FIR-filter-main/fir-filter-cross-design/README.md"
+      - "FIR-filter-main/fir-filter-cross-design/environment.yml"
       - ".github/workflows/fir-physical-design.yml"
       - "ai_joint_advisor.tcl"
       - "model_config.json"
@@ -112,14 +74,14 @@ on:
 
   pull_request:
     paths:
-      - "fir-filter-cross-design/rtl/**"
-      - "fir-filter-cross-design/tb/**"
-      - "fir-filter-cross-design/scripts/**"
-      - "fir-filter-cross-design/constraints/**"
-      - "fir-filter-cross-design/config/**"
-      - "fir-filter-cross-design/Makefile"
-      - "fir-filter-cross-design/README.md"
-      - "fir-filter-cross-design/environment.yml"
+      - "FIR-filter-main/fir-filter-cross-design/rtl/**"
+      - "FIR-filter-main/fir-filter-cross-design/tb/**"
+      - "FIR-filter-main/fir-filter-cross-design/scripts/**"
+      - "FIR-filter-main/fir-filter-cross-design/constraints/**"
+      - "FIR-filter-main/fir-filter-cross-design/config/**"
+      - "FIR-filter-main/fir-filter-cross-design/Makefile"
+      - "FIR-filter-main/fir-filter-cross-design/README.md"
+      - "FIR-filter-main/fir-filter-cross-design/environment.yml"
       - ".github/workflows/fir-physical-design.yml"
       - "ai_joint_advisor.tcl"
       - "model_config.json"
@@ -133,7 +95,7 @@ permissions:
 
 defaults:
   run:
-    working-directory: fir-filter-cross-design
+    working-directory: FIR-filter-main/fir-filter-cross-design
     shell: bash -el {0}
 
 concurrency:
@@ -141,34 +103,21 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # Push and pull_request events have no inputs. They run ONE small
-  # configuration as a smoke test instead of the full 336-job sweep.
   RUN_MODE: ${{ inputs.run_mode || 'single' }}
   SINGLE_TAPS: ${{ inputs.taps || '8' }}
   SINGLE_DATA_WIDTH: ${{ inputs.data_width || '8' }}
   SINGLE_UTIL: ${{ inputs.utilization || '40' }}
   SINGLE_CLOCK_PERIOD: ${{ inputs.clock_period || '10.0' }}
   SINGLE_FLOORPLAN_MODE: ${{ inputs.floorplan_mode || 'utilization' }}
-  SINGLE_DIE_SIZE: ${{ inputs.die_size_um || '230' }}
   SINGLE_GRT_ADJ: ${{ inputs.grt_adj || '0' }}
-  SINGLE_SWEEP_VALUES: ${{ inputs.grt_sweep_values || '' }}
-  COMPARISON_MODE: ${{ inputs.comparison_mode || 'baseline_vs_ai' }}
-  AI_ADVISOR_TCL: ${{ github.workspace }}/ai_joint_advisor.tcl
-  AI_ADVICE_DIR: ${{ github.workspace }}/tcl
-
-  # Utilization floorplans use UTIL / CORE_AREA_SCALE. With the old default
-  # of 0.7, UTIL = 60, 70 and 80 give 86-114% and are rejected, so the
-  # utilization sweep uses 1.0 (actual core utilization = UTIL).
+  SINGLE_GRT_SWEEP_VALUES: ${{ inputs.grt_sweep_values || '' }}
   SWEEP_CORE_AREA_SCALE: "1.0"
-
-  # GRT capacity-derating points run on every saved placement in sweep mode.
-  DEFAULT_SWEEP_VALUES: "0 0.5 0.7 0.8 0.9 0.95"
 
 jobs:
 
-  # --------------------------------------------------
+  # ==================================================
   # PREFLIGHT AND CONFIGURATION MATRIX
-  # --------------------------------------------------
+  # ==================================================
 
   preflight:
     runs-on: ubuntu-latest
@@ -185,7 +134,6 @@ jobs:
       expected_count: ${{ steps.matrix.outputs.expected_count }}
 
     steps:
-
       - name: Check out repository
         uses: actions/checkout@v4
 
@@ -193,25 +141,16 @@ jobs:
         run: |
           set -euo pipefail
 
-          test -s environment.yml
-          test -s "$GITHUB_WORKSPACE/ai_joint_advisor.tcl" || {
-            echo "ERROR: Missing root-level ai_joint_advisor.tcl"
-            exit 1
-          }
-          test -d "$GITHUB_WORKSPACE/tcl" || {
-            echo "ERROR: Missing root-level tcl/ advice directory"
-            exit 1
-          }
-
           files=(
+            environment.yml
             Makefile
             rtl/fir_filter.v
             tb/tb_fir_filter.v
             scripts/run_fir_flow.sh
             scripts/run_grt_sweep.sh
             scripts/build_fir_dataset.py
-            scripts/ai_congestion_advisor.tcl
             scripts/flow_fir.tcl
+            scripts/ai_congestion_advisor.tcl
             scripts/synth_fir.ys
             scripts/extract_fir_features.py
             scripts/combine_fir_results.py
@@ -221,7 +160,7 @@ jobs:
 
           for file in "${files[@]}"; do
             test -s "$file" || {
-              echo "ERROR: Missing or empty required file: $file"
+              echo "::error::Missing or empty file: $file"
               exit 1
             }
             echo "FOUND: $file"
@@ -230,7 +169,7 @@ jobs:
       - name: Set up Python and EDA environment
         uses: mamba-org/setup-micromamba@v2
         with:
-          environment-file: ${{ github.workspace }}/fir-filter-cross-design/environment.yml
+          environment-file: ${{ github.workspace }}/FIR-filter-main/fir-filter-cross-design/environment.yml
           environment-name: fir-pd-flow
           cache-environment: true
           init-shell: bash
@@ -250,6 +189,7 @@ jobs:
           bash -n scripts/run_grt_sweep.sh
 
           python -m py_compile \
+            scripts/build_fir_dataset.py \
             scripts/extract_fir_features.py \
             scripts/combine_fir_results.py
 
@@ -262,13 +202,11 @@ jobs:
           TAPS: ${{ env.SINGLE_TAPS }}
           DATA_WIDTH: ${{ env.SINGLE_DATA_WIDTH }}
           UTILIZATION: ${{ env.SINGLE_UTIL }}
-          SINGLE_CLOCK_PERIOD: ${{ env.SINGLE_CLOCK_PERIOD }}
+          CLOCK: ${{ env.SINGLE_CLOCK_PERIOD }}
           FP_MODE: ${{ env.SINGLE_FLOORPLAN_MODE }}
-          DIE_SIZE: ${{ env.SINGLE_DIE_SIZE }}
           GRT_ADJ_IN: ${{ env.SINGLE_GRT_ADJ }}
-          SWEEP_VALUES_IN: ${{ env.SINGLE_SWEEP_VALUES }}
-          SWEEP_CORE_AREA_SCALE: ${{ env.SWEEP_CORE_AREA_SCALE }}
-          DEFAULT_SWEEP_VALUES: ${{ env.DEFAULT_SWEEP_VALUES }}
+          SWEEP_VALUES_IN: ${{ env.SINGLE_GRT_SWEEP_VALUES }}
+          SCALE: ${{ env.SWEEP_CORE_AREA_SCALE }}
 
         run: |
           set -euo pipefail
@@ -281,55 +219,54 @@ jobs:
           mode = os.environ["MODE"]
 
           allowed_taps = (4, 8, 12, 16, 20, 24, 28, 32)
-          allowed_widths = (8, 16, 24, 32, 40, 48)
-          allowed_utils = (20, 30, 40, 50, 60, 70, 80)
+          allowed_widths = (8, 16, 24)
+          allowed_utils = (30, 40, 50, 60, 70, 80)
+          allowed_clocks = (5.0, 7.5, 10.0, 12.5)
 
-          periods = (5.0, 7.5, 10.0, 12.5)
+          scale = float(os.environ["SCALE"])
 
-          scale = float(os.environ["SWEEP_CORE_AREA_SCALE"])
-
-          if not (0.60 <= scale <= 1.00):
-              raise SystemExit("SWEEP_CORE_AREA_SCALE must be 0.60-1.00")
+          if not 0.60 <= scale <= 1.00:
+              raise SystemExit("CORE_AREA_SCALE must be 0.60-1.00")
 
           def validate(taps, width, util, clock):
               if taps not in allowed_taps:
-                  raise SystemExit(f"Unsupported TAPS: {taps}")
+                  raise SystemExit(f"Invalid TAPS: {taps}")
 
               if width not in allowed_widths:
-                  raise SystemExit(f"Unsupported DATA_WIDTH: {width}")
+                  raise SystemExit(f"Invalid DATA_WIDTH: {width}")
 
               if util not in allowed_utils:
-                  raise SystemExit(f"Unsupported UTILIZATION: {util}")
+                  raise SystemExit(f"Invalid UTILIZATION: {util}")
 
               if not math.isfinite(clock) or clock <= 0:
-                  raise SystemExit("Clock period must be positive.")
+                  raise SystemExit("Clock period must be positive")
 
-              # Utilization floorplans must stay within the flow's 80% limit.
-              if util / scale > 80.0:
+              effective_util = util / scale
+              if effective_util > 80:
                   raise SystemExit(
-                      f"UTIL={util} with CORE_AREA_SCALE={scale:g} gives "
-                      f"{util / scale:.1f}% floorplan utilization (> 80%)."
+                      f"Effective floorplan utilization {effective_util:g}% exceeds 80%"
                   )
 
-          def parse_sweep_values(text):
-              values = text.split()
+          def parse_sweep_values(raw):
+              parsed = []
 
-              for value in values:
+              for value in raw.split():
                   number = float(value)
 
-                  if not (0.0 <= number < 1.0):
-                      raise SystemExit(
-                          f"GRT sweep value {value} must satisfy 0 <= x < 1"
-                      )
+                  if not math.isfinite(number) or not 0 <= number < 1:
+                      raise SystemExit(f"Invalid GRT sweep value: {value}")
 
-              return " ".join(values)
+                  parsed.append(f"{number:g}")
 
-          def make_config(taps, width, util, clock,
-                          floorplan_mode, die_size, adj, sweep_values):
-              if floorplan_mode == "fixed":
-                  tag = f"t{taps}-dw{width}-fixed{die_size}-clk{clock:g}"
-              else:
-                  tag = f"t{taps}-dw{width}-u{util}-clk{clock:g}"
+              return " ".join(parsed)
+
+          def make_config(taps, width, util, clock, adj, sweep_values):
+              acc_width = width + 16
+
+              tag = (
+                  f"t{taps}-dw{width}-u{util}"
+                  f"-ca{scale:g}-clk{clock:g}"
+              )
 
               if adj > 0:
                   tag += f"-adj{adj:g}"
@@ -339,90 +276,66 @@ jobs:
               return {
                   "taps": taps,
                   "data_width": width,
-                  "acc_width": width + 8 + 8,
+                  "acc_width": acc_width,
                   "utilization": util,
                   "clock_period": clock,
-                  "floorplan_mode": floorplan_mode,
-                  "die_size": die_size,
+                  "floorplan_mode": "utilization",
+                  "die_size": "",
                   "core_area_scale": f"{scale:g}",
                   "grt_adj": f"{adj:g}",
                   "sweep_values": sweep_values,
                   "tag": tag,
               }
 
+          adj = float(os.environ["GRT_ADJ_IN"] or "0")
+
+          if not math.isfinite(adj) or not 0 <= adj < 1:
+              raise SystemExit("GRT_ADJ must satisfy 0 <= x < 1")
+
+          if adj != 0:
+              raise SystemExit(
+                  "AI_MODE=1 currently has pre-generated advice only for GRT_ADJ=0. "
+                  "Set grt_adj to 0."
+              )
+
+          sweep_values = parse_sweep_values(
+              os.environ["SWEEP_VALUES_IN"]
+          )
+
           configs = []
 
           if mode == "single":
-
               taps = int(os.environ["TAPS"])
               width = int(os.environ["DATA_WIDTH"])
               util = int(os.environ["UTILIZATION"])
-              clock = float(os.environ["SINGLE_CLOCK_PERIOD"])
-
+              clock = float(os.environ["CLOCK"])
               fp_mode = os.environ["FP_MODE"]
 
-              if fp_mode not in ("utilization", "fixed"):
-                  raise SystemExit(f"Unsupported floorplan mode: {fp_mode}")
+              if fp_mode != "utilization":
+                  raise SystemExit("Only utilization floorplanning is supported")
 
-              if fp_mode == "fixed":
-                  die_size = int(os.environ["DIE_SIZE"])
+              if not math.isfinite(clock) or clock <= 0:
+                  raise SystemExit("Clock period must be positive")
 
-                  if not (100 <= die_size <= 600):
-                      raise SystemExit("die_size_um must be 100-600")
-
-                  die_text = str(die_size)
-
-                  # UTIL is ignored by the flow in fixed mode; validate only
-                  # the generic ranges.
-                  if taps not in allowed_taps or width not in allowed_widths:
-                      raise SystemExit("Unsupported TAPS or DATA_WIDTH")
-
-                  if not math.isfinite(clock) or clock <= 0:
-                      raise SystemExit("Clock period must be positive.")
-
-              else:
-                  validate(taps, width, util, clock)
-                  die_text = ""
-
-              adj = float(os.environ["GRT_ADJ_IN"] or "0")
-
-              if not (0.0 <= adj < 1.0):
-                  raise SystemExit("grt_adj must satisfy 0 <= x < 1")
-
-              sweep_values = parse_sweep_values(
-                  os.environ["SWEEP_VALUES_IN"]
+              configs.append(
+                  make_config(taps, width, util, clock, adj, sweep_values)
               )
 
-              configs.append(make_config(
-                  taps, width, util, clock,
-                  fp_mode, die_text, adj, sweep_values,
-              ))
+              validate(taps, width, util, clock)
 
           elif mode == "sweep":
-
-              default_sweep = parse_sweep_values(
-                  os.environ["DEFAULT_SWEEP_VALUES"]
-              )
-
-              # Congestion-focused sweep. Timing repair is disabled, so the
-              # clock period does not change placement or routing; one clock
-              # is enough. Every configuration also yields one row per GRT
-              # capacity-derating point (DEFAULT_SWEEP_VALUES).
-              #   8 tap counts x 2 data widths x 3 utilizations x 1 clock = 48
-              sweep_utils = (30, 40, 50, 60, 70, 80)
-              sweep_periods = (5.0, 7.5, 10.0, 12.5)
-
               for taps in allowed_taps:
-                  for width in (8, 16, 24):
-                      for util in sweep_utils:
-                          for clock in sweep_periods:
-
+                  for width in allowed_widths:
+                      for util in allowed_utils:
+                          for clock in allowed_clocks:
                               validate(taps, width, util, clock)
 
-                              configs.append(make_config(
-                                  taps, width, util, clock,
-                                  "utilization", "", 0.0, default_sweep,
-                              ))
+                              configs.append(
+                                  make_config(
+                                      taps, width, util, clock,
+                                      0.0, sweep_values
+                                  )
+                              )
 
               if len(configs) != 576:
                   raise SystemExit(
@@ -430,56 +343,59 @@ jobs:
                   )
 
           else:
-              raise SystemExit(f"Unsupported RUN_MODE: {mode}")
+              raise SystemExit(f"Unsupported run mode: {mode}")
 
-          # GitHub Actions permits at most 256 matrix jobs per job.
-          # Split the 576-point sweep into three independent 192-job matrices.
           if mode == "sweep":
-              single_matrix_json = json.dumps(
-                  {"include": []}, separators=(",", ":")
-              )
-              configs_by_width = {
-                  width: [c for c in configs if c["data_width"] == width]
-                  for width in (8, 16, 24)
+              single_matrix = {"include": []}
+              width_configs = {
+                  width: [
+                      config for config in configs
+                      if config["data_width"] == width
+                  ]
+                  for width in allowed_widths
               }
           else:
-              single_matrix_json = json.dumps(
-                  {"include": configs}, separators=(",", ":")
+              single_matrix = {"include": configs}
+              width_configs = {8: [], 16: [], 24: []}
+
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              output.write(
+                  "configurations="
+                  + json.dumps(single_matrix, separators=(",", ":"))
+                  + "\n"
               )
-              configs_by_width = {8: [], 16: [], 24: []}
 
-          with open(
-              os.environ["GITHUB_OUTPUT"],
-              "a",
-              encoding="utf-8"
-          ) as out:
-              out.write(f"configurations={single_matrix_json}\n")
-              for width, width_configs in configs_by_width.items():
-                  width_json = json.dumps(
-                      {"include": width_configs},
-                      separators=(",", ":")
+              for width, values in width_configs.items():
+                  output.write(
+                      f"configurations_{width}="
+                      + json.dumps(
+                          {"include": values},
+                          separators=(",", ":")
+                      )
+                      + "\n"
                   )
-                  out.write(f"configurations_{width}={width_json}\n")
-              out.write(f"expected_count={len(configs)}\n")
 
-          print(f"Run mode: {mode}")
-          print(f"Clock periods: {periods if mode == 'sweep' else 'single'}")
-          print(f"Number of configurations: {len(configs)}")
+              output.write(f"expected_count={len(configs)}\n")
+
+          print(f"Mode: {mode}")
+          print(f"Configurations: {len(configs)}")
+
           if mode == "sweep":
-              print("Per-width matrix sizes: " + json.dumps(
-                  {str(w): len(cs) for w, cs in configs_by_width.items()}
-              ))
-
-          for config in configs[:3]:
-              print(json.dumps(config))
+              print({
+                  width: len(values)
+                  for width, values in width_configs.items()
+              })
           PY
 
-  # --------------------------------------------------
-  # FIR PHYSICAL DESIGN MATRIX
-  # --------------------------------------------------
+  # ==================================================
+  # SHARED PHYSICAL DESIGN JOB STEPS
+  # ==================================================
 
   fir-physical-design-single:
-    needs: preflight
+    needs:
+      - preflight
+      - ai-advisor-validation
+
     if: ${{ needs.preflight.outputs.expected_count == '1' }}
 
     runs-on: ubuntu-latest
@@ -490,10 +406,9 @@ jobs:
 
     strategy:
       fail-fast: false
-      max-parallel: 5
       matrix: ${{ fromJSON(needs.preflight.outputs.configurations) }}
 
-    env:
+    env: &fir_physical_env
       TAPS: ${{ matrix.taps }}
       DATA_WIDTH: ${{ matrix.data_width }}
       COEFF_WIDTH: 8
@@ -501,41 +416,29 @@ jobs:
       UTIL: ${{ matrix.utilization }}
       CLK_PERIOD: ${{ matrix.clock_period }}
 
-      # Floorplan and global-routing conditions.
       FLOORPLAN_MODE: ${{ matrix.floorplan_mode }}
       CORE_AREA_SCALE: ${{ matrix.core_area_scale }}
-      DIE_SIZE: ${{ matrix.die_size }}
       GRT_ADJ: ${{ matrix.grt_adj }}
       GRT_SWEEP_VALUES: ${{ matrix.sweep_values }}
 
-      # Diagnostic sweep: timing repair disabled.
       ENABLE_REPAIR_TIMING: "0"
+      AI_MODE: "1"
+      AI_ADVISOR_TCL: ${{ github.workspace }}/ai_joint_advisor.tcl
+      AI_ADVICE_DIR: ${{ github.workspace }}/tcl
 
-    steps:
-
+    steps: &fir_physical_steps
       - name: Check out repository
         uses: actions/checkout@v4
 
-      # Run directories are generated output. If any were committed to the
-      # repository they arrive with the checkout, the flow refuses to
-      # overwrite them ("Run directory already exists"), and they would also
-      # be uploaded inside every configuration's artifact. Start clean.
-      - name: Remove stale run outputs from the checkout
+      - name: Remove stale run outputs
         run: |
           set -euo pipefail
-
-          if [ -d fir_project/runs ]; then
-            echo "WARNING: fir_project/runs came from the repository checkout:"
-            ls fir_project/runs | head -20
-            echo "These are committed generated files; see .gitignore advice."
-          fi
-
           rm -rf fir_project/runs fir_project/matrix-status
 
       - name: Set up Python and EDA environment
         uses: mamba-org/setup-micromamba@v2
         with:
-          environment-file: ${{ github.workspace }}/fir-filter-cross-design/environment.yml
+          environment-file: ${{ github.workspace }}/FIR-filter-main/fir-filter-cross-design/environment.yml
           environment-name: fir-pd-flow
           cache-environment: true
           init-shell: bash
@@ -544,7 +447,6 @@ jobs:
       - name: Configure and verify Sky130HD PDK
         run: |
           set -euo pipefail
-
           source /OpenROAD-flow-scripts/env.sh
 
           ORFS_PLATFORM="/OpenROAD-flow-scripts/flow/platforms/sky130hd"
@@ -555,10 +457,9 @@ jobs:
 
           for file in "$LIBERTY" "$TECH_LEF" "$CELL_LEF"; do
             test -s "$file" || {
-              echo "ERROR: Missing PDK file: $file"
+              echo "::error::Missing PDK file: $file"
               exit 1
             }
-            echo "FOUND: $file"
           done
 
           sed -i -E \
@@ -573,303 +474,151 @@ jobs:
             "s|^export CELL_LEF=.*|export CELL_LEF=\"$CELL_LEF\"|" \
             config/sky130_example.env
 
-      - name: Verify configuration
-        run: |
-          set -euo pipefail
-
-          echo "TAPS=$TAPS"
-          echo "DATA_WIDTH=$DATA_WIDTH"
-          echo "COEFF_WIDTH=$COEFF_WIDTH"
-          echo "ACC_WIDTH=$ACC_WIDTH"
-          echo "UTIL=$UTIL"
-          echo "CLK_PERIOD=$CLK_PERIOD"
-          echo "ENABLE_REPAIR_TIMING=$ENABLE_REPAIR_TIMING"
-          echo "FLOORPLAN_MODE=$FLOORPLAN_MODE"
-          echo "CORE_AREA_SCALE=$CORE_AREA_SCALE"
-          echo "DIE_SIZE=${DIE_SIZE:-not_applicable}"
-          echo "GRT_ADJ=$GRT_ADJ"
-          echo "GRT_SWEEP_VALUES=${GRT_SWEEP_VALUES:-none}"
-          echo "COMPARISON_MODE=${COMPARISON_MODE:-baseline_vs_ai}"
-
-          test "$ENABLE_REPAIR_TIMING" = "0"
-
-          [[ "$TAPS" =~ ^[0-9]+$ ]]
-          (( TAPS >= 4 && TAPS <= 32 && TAPS % 4 == 0 ))
-
-          (( ACC_WIDTH == DATA_WIDTH + COEFF_WIDTH + 8 ))
-
-          case "$FLOORPLAN_MODE" in
-            utilization) ;;
-            fixed) test -n "$DIE_SIZE" ;;
-            *) echo "ERROR: bad FLOORPLAN_MODE=$FLOORPLAN_MODE"; exit 1 ;;
-          esac
-
-      - name: Run FIR physical-design configuration
+      - name: Verify and run physical design
         id: physical_flow
         run: |
           set -euo pipefail
-
           source /OpenROAD-flow-scripts/env.sh
 
           chmod +x scripts/run_fir_flow.sh scripts/run_grt_sweep.sh
 
-          # Fixed floorplan: square die, 5 um margin on every side.
-          if [ "$FLOORPLAN_MODE" = "fixed" ]; then
-            export DIE_WIDTH="$DIE_SIZE"
-            export DIE_HEIGHT="$DIE_SIZE"
-            export CORE_LL_X=5
-            export CORE_LL_Y=5
-            export CORE_UR_X=$(( DIE_SIZE - 5 ))
-            export CORE_UR_Y=$(( DIE_SIZE - 5 ))
-            export FIXED_PLACE_DENSITY=0.85
-          fi
+          test "$ENABLE_REPAIR_TIMING" = "0"
+          test "$AI_MODE" = "1"
+          test "$FLOORPLAN_MODE" = "utilization"
+          test -s "$AI_ADVISOR_TCL"
+          test -d "$AI_ADVICE_DIR"
 
-          # Capacity-derating sweep on the saved placement.
+          (( ACC_WIDTH == DATA_WIDTH + COEFF_WIDTH + 8 ))
+
           if [ -n "${GRT_SWEEP_VALUES:-}" ]; then
             export RUN_GRT_SWEEP=1
+          else
+            export RUN_GRT_SWEEP=0
           fi
 
-          echo "Configuration:"
-          echo "TAPS=$TAPS DATA_WIDTH=$DATA_WIDTH ACC_WIDTH=$ACC_WIDTH"
-          echo "FLOORPLAN_MODE=$FLOORPLAN_MODE UTIL=$UTIL CORE_AREA_SCALE=$CORE_AREA_SCALE"
-          echo "CLK_PERIOD=$CLK_PERIOD ns GRT_ADJ=$GRT_ADJ"
-          echo "RUN_GRT_SWEEP=${RUN_GRT_SWEEP:-0} GRT_SWEEP_VALUES=${GRT_SWEEP_VALUES:-none}"
+          echo "TAPS=$TAPS"
+          echo "DATA_WIDTH=$DATA_WIDTH"
+          echo "ACC_WIDTH=$ACC_WIDTH"
+          echo "UTIL=$UTIL"
+          echo "CLK_PERIOD=$CLK_PERIOD"
+          echo "FLOORPLAN_MODE=$FLOORPLAN_MODE"
+          echo "GRT_ADJ=$GRT_ADJ"
+          echo "GRT_SWEEP_VALUES=${GRT_SWEEP_VALUES:-disabled}"
+          echo "AI_MODE=$AI_MODE"
 
-          echo "Contents of fir_project/runs BEFORE the flow starts:"
-          ls fir_project/runs 2>/dev/null || echo "(directory does not exist)"
-
-          # Preserve a baseline run for a paired comparison, then run AI mode.
-          # The AI result remains in fir_project/runs for existing downstream jobs.
-          mkdir -p fir_project/comparison
-          if [ "${COMPARISON_MODE:-baseline_vs_ai}" = "baseline_vs_ai" ]; then
-            echo "===== BASELINE PHYSICAL DESIGN (AI_MODE=0) ====="
-            export AI_MODE=0
-            ./scripts/run_fir_flow.sh
-
-            BASELINE_DIR="fir_project/comparison/baseline/${{ matrix.tag }}"
-            mkdir -p "$BASELINE_DIR"
-            if [ -d fir_project/runs ]; then
-              cp -a fir_project/runs/. "$BASELINE_DIR/runs/"
-            fi
-
-            # Clear only generated run outputs before reusing the same RUN_TAG.
-            rm -rf fir_project/runs
-          fi
-
-          echo "===== AI-ADVISOR PHYSICAL DESIGN (AI_MODE=1) ====="
-          export AI_MODE=1
-          export AI_ADVISOR_TCL="${AI_ADVISOR_TCL:-$GITHUB_WORKSPACE/ai_joint_advisor.tcl}"
-          export AI_ADVICE_DIR="${AI_ADVICE_DIR:-$GITHUB_WORKSPACE/tcl}"
-          test -s "$AI_ADVISOR_TCL" || {
-            echo "ERROR: AI advisor Tcl not found: $AI_ADVISOR_TCL"
-            exit 1
-          }
-          test -d "$AI_ADVICE_DIR" || {
-            echo "ERROR: AI advice directory not found: $AI_ADVICE_DIR"
-            exit 1
-          }
           ./scripts/run_fir_flow.sh
 
-          # Save a compact manifest identifying the paired runs and run settings.
-          python - <<'PY'
-          import json, os
-          from pathlib import Path
-          out = Path("fir_project/comparison")
-          out.mkdir(parents=True, exist_ok=True)
-          manifest = {
-              "comparison_mode": os.environ.get("COMPARISON_MODE", "baseline_vs_ai"),
-              "ai_mode": 1,
-              "taps": os.environ.get("TAPS"),
-              "data_width": os.environ.get("DATA_WIDTH"),
-              "utilization": os.environ.get("UTIL"),
-              "clock_period_ns": os.environ.get("CLK_PERIOD"),
-              "floorplan_mode": os.environ.get("FLOORPLAN_MODE"),
-              "grt_adj": os.environ.get("GRT_ADJ"),
-          }
-          (out / "comparison_manifest.json").write_text(
-              json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
-          )
-          print(json.dumps(manifest, indent=2))
-          PY
-
-      - name: Record configuration status and failure diagnostics
+      - name: Record configuration status
         if: always()
         env:
           FLOW_OUTCOME: ${{ steps.physical_flow.outcome }}
-
         run: |
           set -euo pipefail
-
           mkdir -p fir_project/matrix-status
 
           python - <<'PY'
           import csv
           import json
           import os
-          import re
           from pathlib import Path
 
           taps = int(os.environ["TAPS"])
-          data_width = int(os.environ["DATA_WIDTH"])
-          coeff_width = int(os.environ["COEFF_WIDTH"])
-          acc_width = int(os.environ["ACC_WIDTH"])
-          utilization = int(os.environ["UTIL"])
+          width = int(os.environ["DATA_WIDTH"])
+          acc = int(os.environ["ACC_WIDTH"])
           clock = float(os.environ["CLK_PERIOD"])
-          floorplan_mode = os.environ["FLOORPLAN_MODE"]
 
-          repair_mode = os.environ.get(
-              "ENABLE_REPAIR_TIMING", "1"
-          )
-
-          # The flow names the run directory itself (it contains the
-          # floorplan scale, die size and routing knobs), so locate the
-          # directory instead of rebuilding its name. Each job has exactly
-          # one run directory; the glob guards against stray directories.
-          runs_root = Path("fir_project/runs")
-
-          candidates = sorted(
-              (
-                  path for path in runs_root.glob(
-                      f"fir_t{taps}_dw{data_width}_cw{coeff_width}"
-                      f"_aw{acc_width}_*"
-                  )
-                  if path.is_dir()
-              ),
+          root = Path("fir_project/runs")
+          matches = sorted(
+              root.glob(f"fir_t{taps}_dw{width}_cw8_aw{acc}_*"),
               key=lambda path: path.stat().st_mtime,
-              reverse=True,
-          ) if runs_root.is_dir() else []
+              reverse=True
+          ) if root.is_dir() else []
 
-          if candidates:
-              run_dir = candidates[0]
+          if matches:
+              run_dir = matches[0]
               run_id = run_dir.name
           else:
-              # The flow stopped before creating a run directory
-              # (for example, parameter validation failed).
-              run_id = (
-                  f"fir_t{taps}_dw{data_width}_cw{coeff_width}"
-                  f"_aw{acc_width}_{floorplan_mode}_no_run_dir"
-                  f"_clk{clock:g}"
-              )
-              run_dir = runs_root / run_id
+              run_id = f"fir_t{taps}_dw{width}_aw{acc}_no_run_dir"
+              run_dir = root / run_id
 
           manifest = {}
-          manifest_path = run_dir / "configuration.json"
+          path = run_dir / "configuration.json"
 
-          if manifest_path.is_file():
+          if path.is_file():
               try:
-                  manifest = json.loads(
-                      manifest_path.read_text(encoding="utf-8")
-                  )
+                  manifest = json.loads(path.read_text())
               except (OSError, json.JSONDecodeError):
-                  manifest = {}
+                  pass
 
           stage = "unknown"
-          status_csv = run_dir / "fir_features_status.csv"
+          status = run_dir / "fir_features_status.csv"
 
-          if status_csv.is_file():
+          if status.is_file():
               try:
-                  with status_csv.open(
+                  with status.open(
                       newline="",
                       encoding="utf-8-sig"
                   ) as handle:
                       rows = list(csv.DictReader(handle))
 
                   if rows:
-                      stage = (
-                          rows[-1].get("last_completed_stage")
-                          or "unknown"
+                      stage = rows[-1].get(
+                          "last_completed_stage", "unknown"
                       )
-
               except (OSError, csv.Error):
                   pass
-
-          reason = ""
-
-          for log_path in (
-              run_dir / "openroad_log.txt",
-              run_dir / "flow_diagnostics.log",
-              run_dir / "synthesis.log",
-          ):
-
-              if not log_path.is_file():
-                  continue
-
-              try:
-                  lines = log_path.read_text(
-                      encoding="utf-8",
-                      errors="replace"
-                  ).splitlines()
-
-              except OSError:
-                  continue
-
-              matches = [
-                  line.strip()
-                  for line in lines
-                  if re.search(
-                      r"\b(ERROR|FATAL)\b|No access point",
-                      line,
-                      re.I
-                  )
-              ]
-
-              if matches:
-                  reason = matches[-1][-1000:]
-                  break
 
           record = {
               "run_id": run_id,
               "taps": taps,
-              "data_width": data_width,
-              "coeff_width": coeff_width,
-              "acc_width": acc_width,
-              "utilization": utilization,
-              "floorplan_mode": floorplan_mode,
-              # Recorded by the flow; None when the flow did not get far
-              # enough to write configuration.json.
+              "data_width": width,
+              "acc_width": acc,
+              "utilization": int(os.environ["UTIL"]),
+              "clock_period_ns": clock,
               "place_density": manifest.get("place_density"),
               "core_area_scale": manifest.get("core_area_scale"),
-              "route_min_layer": manifest.get("route_min_layer"),
-              "route_max_layer": manifest.get("route_max_layer"),
-              "grt_layer_adjustment": manifest.get("grt_layer_adjustment"),
-              "clock_period": clock,
-              "clock_period_ns": clock,
-              "frequency_mhz": 1000.0 / clock,
-              "repair_timing_enabled": repair_mode == "1",
+              "grt_layer_adjustment": manifest.get(
+                  "grt_layer_adjustment"
+              ),
               "job_outcome": os.environ.get(
                   "FLOW_OUTCOME", "unknown"
               ),
               "last_completed_stage": stage,
-              "failure_reason": reason,
           }
 
-          output_file = (
+          output = (
               Path("fir_project/matrix-status")
               / f"{run_id}.json"
           )
 
-          output_file.write_text(
-              json.dumps(record, indent=2) + "\n",
-              encoding="utf-8"
+          output.write_text(
+              json.dumps(record, indent=2) + "\n"
           )
 
           print(json.dumps(record, indent=2))
           PY
 
-      - name: Upload this configuration's artifacts
+      - name: Upload configuration artifacts
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: fir-config-${{ matrix.tag }}
+          path: |
+            FIR-filter-main/fir-filter-cross-design/fir_project/runs/**
+            FIR-filter-main/fir-filter-cross-design/fir_project/matrix-status/**
           if-no-files-found: warn
           retention-days: 14
-          path: |
-            fir-filter-cross-design/fir_project/runs/**
-            fir-filter-cross-design/fir_project/matrix-status/**
-            fir-filter-cross-design/fir_project/comparison/**
+
+  # ==================================================
+  # WIDTH-SPECIFIC SWEEP MATRICES
+  # Each matrix contains 192 configurations.
+  # ==================================================
 
   fir-physical-design-width-8:
-    needs: preflight
+    needs:
+      - preflight
+      - ai-advisor-validation
+
     if: ${{ needs.preflight.outputs.expected_count == '576' }}
 
     runs-on: ubuntu-latest
@@ -880,386 +629,17 @@ jobs:
 
     strategy:
       fail-fast: false
-      max-parallel: 5
+      max-parallel: 2
       matrix: ${{ fromJSON(needs.preflight.outputs.configurations_8) }}
 
-    env:
-      TAPS: ${{ matrix.taps }}
-      DATA_WIDTH: ${{ matrix.data_width }}
-      COEFF_WIDTH: 8
-      ACC_WIDTH: ${{ matrix.acc_width }}
-      UTIL: ${{ matrix.utilization }}
-      CLK_PERIOD: ${{ matrix.clock_period }}
-
-      # Floorplan and global-routing conditions.
-      FLOORPLAN_MODE: ${{ matrix.floorplan_mode }}
-      CORE_AREA_SCALE: ${{ matrix.core_area_scale }}
-      DIE_SIZE: ${{ matrix.die_size }}
-      GRT_ADJ: ${{ matrix.grt_adj }}
-      GRT_SWEEP_VALUES: ${{ matrix.sweep_values }}
-
-      # Diagnostic sweep: timing repair disabled.
-      ENABLE_REPAIR_TIMING: "0"
-
-    steps:
-
-      - name: Check out repository
-        uses: actions/checkout@v4
-
-      # Run directories are generated output. If any were committed to the
-      # repository they arrive with the checkout, the flow refuses to
-      # overwrite them ("Run directory already exists"), and they would also
-      # be uploaded inside every configuration's artifact. Start clean.
-      - name: Remove stale run outputs from the checkout
-        run: |
-          set -euo pipefail
-
-          if [ -d fir_project/runs ]; then
-            echo "WARNING: fir_project/runs came from the repository checkout:"
-            ls fir_project/runs | head -20
-            echo "These are committed generated files; see .gitignore advice."
-          fi
-
-          rm -rf fir_project/runs fir_project/matrix-status
-
-      - name: Set up Python and EDA environment
-        uses: mamba-org/setup-micromamba@v2
-        with:
-          environment-file: ${{ github.workspace }}/fir-filter-cross-design/environment.yml
-          environment-name: fir-pd-flow
-          cache-environment: true
-          init-shell: bash
-          post-cleanup: none
-
-      - name: Configure and verify Sky130HD PDK
-        run: |
-          set -euo pipefail
-
-          source /OpenROAD-flow-scripts/env.sh
-
-          ORFS_PLATFORM="/OpenROAD-flow-scripts/flow/platforms/sky130hd"
-
-          export LIBERTY="$ORFS_PLATFORM/lib/sky130_fd_sc_hd__tt_025C_1v80.lib"
-          export TECH_LEF="$ORFS_PLATFORM/lef/sky130_fd_sc_hd.tlef"
-          export CELL_LEF="$ORFS_PLATFORM/lef/sky130_fd_sc_hd_merged.lef"
-
-          for file in "$LIBERTY" "$TECH_LEF" "$CELL_LEF"; do
-            test -s "$file" || {
-              echo "ERROR: Missing PDK file: $file"
-              exit 1
-            }
-            echo "FOUND: $file"
-          done
-
-          sed -i -E \
-            "s|^export LIBERTY=.*|export LIBERTY=\"$LIBERTY\"|" \
-            config/sky130_example.env
-
-          sed -i -E \
-            "s|^export TECH_LEF=.*|export TECH_LEF=\"$TECH_LEF\"|" \
-            config/sky130_example.env
-
-          sed -i -E \
-            "s|^export CELL_LEF=.*|export CELL_LEF=\"$CELL_LEF\"|" \
-            config/sky130_example.env
-
-      - name: Verify configuration
-        run: |
-          set -euo pipefail
-
-          echo "TAPS=$TAPS"
-          echo "DATA_WIDTH=$DATA_WIDTH"
-          echo "COEFF_WIDTH=$COEFF_WIDTH"
-          echo "ACC_WIDTH=$ACC_WIDTH"
-          echo "UTIL=$UTIL"
-          echo "CLK_PERIOD=$CLK_PERIOD"
-          echo "ENABLE_REPAIR_TIMING=$ENABLE_REPAIR_TIMING"
-          echo "FLOORPLAN_MODE=$FLOORPLAN_MODE"
-          echo "CORE_AREA_SCALE=$CORE_AREA_SCALE"
-          echo "DIE_SIZE=${DIE_SIZE:-not_applicable}"
-          echo "GRT_ADJ=$GRT_ADJ"
-          echo "GRT_SWEEP_VALUES=${GRT_SWEEP_VALUES:-none}"
-          echo "COMPARISON_MODE=${COMPARISON_MODE:-baseline_vs_ai}"
-
-          test "$ENABLE_REPAIR_TIMING" = "0"
-
-          [[ "$TAPS" =~ ^[0-9]+$ ]]
-          (( TAPS >= 4 && TAPS <= 32 && TAPS % 4 == 0 ))
-
-          (( ACC_WIDTH == DATA_WIDTH + COEFF_WIDTH + 8 ))
-
-          case "$FLOORPLAN_MODE" in
-            utilization) ;;
-            fixed) test -n "$DIE_SIZE" ;;
-            *) echo "ERROR: bad FLOORPLAN_MODE=$FLOORPLAN_MODE"; exit 1 ;;
-          esac
-
-      - name: Run FIR physical-design configuration
-        id: physical_flow
-        run: |
-          set -euo pipefail
-
-          source /OpenROAD-flow-scripts/env.sh
-
-          chmod +x scripts/run_fir_flow.sh scripts/run_grt_sweep.sh
-
-          # Fixed floorplan: square die, 5 um margin on every side.
-          if [ "$FLOORPLAN_MODE" = "fixed" ]; then
-            export DIE_WIDTH="$DIE_SIZE"
-            export DIE_HEIGHT="$DIE_SIZE"
-            export CORE_LL_X=5
-            export CORE_LL_Y=5
-            export CORE_UR_X=$(( DIE_SIZE - 5 ))
-            export CORE_UR_Y=$(( DIE_SIZE - 5 ))
-            export FIXED_PLACE_DENSITY=0.85
-          fi
-
-          # Capacity-derating sweep on the saved placement.
-          if [ -n "${GRT_SWEEP_VALUES:-}" ]; then
-            export RUN_GRT_SWEEP=1
-          fi
-
-          echo "Configuration:"
-          echo "TAPS=$TAPS DATA_WIDTH=$DATA_WIDTH ACC_WIDTH=$ACC_WIDTH"
-          echo "FLOORPLAN_MODE=$FLOORPLAN_MODE UTIL=$UTIL CORE_AREA_SCALE=$CORE_AREA_SCALE"
-          echo "CLK_PERIOD=$CLK_PERIOD ns GRT_ADJ=$GRT_ADJ"
-          echo "RUN_GRT_SWEEP=${RUN_GRT_SWEEP:-0} GRT_SWEEP_VALUES=${GRT_SWEEP_VALUES:-none}"
-
-          echo "Contents of fir_project/runs BEFORE the flow starts:"
-          ls fir_project/runs 2>/dev/null || echo "(directory does not exist)"
-
-          # Preserve a baseline run for a paired comparison, then run AI mode.
-          # The AI result remains in fir_project/runs for existing downstream jobs.
-          mkdir -p fir_project/comparison
-          if [ "${COMPARISON_MODE:-baseline_vs_ai}" = "baseline_vs_ai" ]; then
-            echo "===== BASELINE PHYSICAL DESIGN (AI_MODE=0) ====="
-            export AI_MODE=0
-            ./scripts/run_fir_flow.sh
-
-            BASELINE_DIR="fir_project/comparison/baseline/${{ matrix.tag }}"
-            mkdir -p "$BASELINE_DIR"
-            if [ -d fir_project/runs ]; then
-              cp -a fir_project/runs/. "$BASELINE_DIR/runs/"
-            fi
-
-            # Clear only generated run outputs before reusing the same RUN_TAG.
-            rm -rf fir_project/runs
-          fi
-
-          echo "===== AI-ADVISOR PHYSICAL DESIGN (AI_MODE=1) ====="
-          export AI_MODE=1
-          export AI_ADVISOR_TCL="${AI_ADVISOR_TCL:-$GITHUB_WORKSPACE/ai_joint_advisor.tcl}"
-          export AI_ADVICE_DIR="${AI_ADVICE_DIR:-$GITHUB_WORKSPACE/tcl}"
-          test -s "$AI_ADVISOR_TCL" || {
-            echo "ERROR: AI advisor Tcl not found: $AI_ADVISOR_TCL"
-            exit 1
-          }
-          test -d "$AI_ADVICE_DIR" || {
-            echo "ERROR: AI advice directory not found: $AI_ADVICE_DIR"
-            exit 1
-          }
-          ./scripts/run_fir_flow.sh
-
-          # Save a compact manifest identifying the paired runs and run settings.
-          python - <<'PY'
-          import json, os
-          from pathlib import Path
-          out = Path("fir_project/comparison")
-          out.mkdir(parents=True, exist_ok=True)
-          manifest = {
-              "comparison_mode": os.environ.get("COMPARISON_MODE", "baseline_vs_ai"),
-              "ai_mode": 1,
-              "taps": os.environ.get("TAPS"),
-              "data_width": os.environ.get("DATA_WIDTH"),
-              "utilization": os.environ.get("UTIL"),
-              "clock_period_ns": os.environ.get("CLK_PERIOD"),
-              "floorplan_mode": os.environ.get("FLOORPLAN_MODE"),
-              "grt_adj": os.environ.get("GRT_ADJ"),
-          }
-          (out / "comparison_manifest.json").write_text(
-              json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
-          )
-          print(json.dumps(manifest, indent=2))
-          PY
-
-      - name: Record configuration status and failure diagnostics
-        if: always()
-        env:
-          FLOW_OUTCOME: ${{ steps.physical_flow.outcome }}
-
-        run: |
-          set -euo pipefail
-
-          mkdir -p fir_project/matrix-status
-
-          python - <<'PY'
-          import csv
-          import json
-          import os
-          import re
-          from pathlib import Path
-
-          taps = int(os.environ["TAPS"])
-          data_width = int(os.environ["DATA_WIDTH"])
-          coeff_width = int(os.environ["COEFF_WIDTH"])
-          acc_width = int(os.environ["ACC_WIDTH"])
-          utilization = int(os.environ["UTIL"])
-          clock = float(os.environ["CLK_PERIOD"])
-          floorplan_mode = os.environ["FLOORPLAN_MODE"]
-
-          repair_mode = os.environ.get(
-              "ENABLE_REPAIR_TIMING", "1"
-          )
-
-          # The flow names the run directory itself (it contains the
-          # floorplan scale, die size and routing knobs), so locate the
-          # directory instead of rebuilding its name. Each job has exactly
-          # one run directory; the glob guards against stray directories.
-          runs_root = Path("fir_project/runs")
-
-          candidates = sorted(
-              (
-                  path for path in runs_root.glob(
-                      f"fir_t{taps}_dw{data_width}_cw{coeff_width}"
-                      f"_aw{acc_width}_*"
-                  )
-                  if path.is_dir()
-              ),
-              key=lambda path: path.stat().st_mtime,
-              reverse=True,
-          ) if runs_root.is_dir() else []
-
-          if candidates:
-              run_dir = candidates[0]
-              run_id = run_dir.name
-          else:
-              # The flow stopped before creating a run directory
-              # (for example, parameter validation failed).
-              run_id = (
-                  f"fir_t{taps}_dw{data_width}_cw{coeff_width}"
-                  f"_aw{acc_width}_{floorplan_mode}_no_run_dir"
-                  f"_clk{clock:g}"
-              )
-              run_dir = runs_root / run_id
-
-          manifest = {}
-          manifest_path = run_dir / "configuration.json"
-
-          if manifest_path.is_file():
-              try:
-                  manifest = json.loads(
-                      manifest_path.read_text(encoding="utf-8")
-                  )
-              except (OSError, json.JSONDecodeError):
-                  manifest = {}
-
-          stage = "unknown"
-          status_csv = run_dir / "fir_features_status.csv"
-
-          if status_csv.is_file():
-              try:
-                  with status_csv.open(
-                      newline="",
-                      encoding="utf-8-sig"
-                  ) as handle:
-                      rows = list(csv.DictReader(handle))
-
-                  if rows:
-                      stage = (
-                          rows[-1].get("last_completed_stage")
-                          or "unknown"
-                      )
-
-              except (OSError, csv.Error):
-                  pass
-
-          reason = ""
-
-          for log_path in (
-              run_dir / "openroad_log.txt",
-              run_dir / "flow_diagnostics.log",
-              run_dir / "synthesis.log",
-          ):
-
-              if not log_path.is_file():
-                  continue
-
-              try:
-                  lines = log_path.read_text(
-                      encoding="utf-8",
-                      errors="replace"
-                  ).splitlines()
-
-              except OSError:
-                  continue
-
-              matches = [
-                  line.strip()
-                  for line in lines
-                  if re.search(
-                      r"\b(ERROR|FATAL)\b|No access point",
-                      line,
-                      re.I
-                  )
-              ]
-
-              if matches:
-                  reason = matches[-1][-1000:]
-                  break
-
-          record = {
-              "run_id": run_id,
-              "taps": taps,
-              "data_width": data_width,
-              "coeff_width": coeff_width,
-              "acc_width": acc_width,
-              "utilization": utilization,
-              "floorplan_mode": floorplan_mode,
-              # Recorded by the flow; None when the flow did not get far
-              # enough to write configuration.json.
-              "place_density": manifest.get("place_density"),
-              "core_area_scale": manifest.get("core_area_scale"),
-              "route_min_layer": manifest.get("route_min_layer"),
-              "route_max_layer": manifest.get("route_max_layer"),
-              "grt_layer_adjustment": manifest.get("grt_layer_adjustment"),
-              "clock_period": clock,
-              "clock_period_ns": clock,
-              "frequency_mhz": 1000.0 / clock,
-              "repair_timing_enabled": repair_mode == "1",
-              "job_outcome": os.environ.get(
-                  "FLOW_OUTCOME", "unknown"
-              ),
-              "last_completed_stage": stage,
-              "failure_reason": reason,
-          }
-
-          output_file = (
-              Path("fir_project/matrix-status")
-              / f"{run_id}.json"
-          )
-
-          output_file.write_text(
-              json.dumps(record, indent=2) + "\n",
-              encoding="utf-8"
-          )
-
-          print(json.dumps(record, indent=2))
-          PY
-
-      - name: Upload this configuration's artifacts
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: fir-config-${{ matrix.tag }}
-          if-no-files-found: warn
-          retention-days: 14
-          path: |
-            fir-filter-cross-design/fir_project/runs/**
-            fir-filter-cross-design/fir_project/matrix-status/**
-            fir-filter-cross-design/fir_project/comparison/**
+    env: *fir_physical_env
+    steps: *fir_physical_steps
 
   fir-physical-design-width-16:
-    needs: preflight
+    needs:
+      - preflight
+      - ai-advisor-validation
+
     if: ${{ needs.preflight.outputs.expected_count == '576' }}
 
     runs-on: ubuntu-latest
@@ -1270,386 +650,17 @@ jobs:
 
     strategy:
       fail-fast: false
-      max-parallel: 5
+      max-parallel: 2
       matrix: ${{ fromJSON(needs.preflight.outputs.configurations_16) }}
 
-    env:
-      TAPS: ${{ matrix.taps }}
-      DATA_WIDTH: ${{ matrix.data_width }}
-      COEFF_WIDTH: 8
-      ACC_WIDTH: ${{ matrix.acc_width }}
-      UTIL: ${{ matrix.utilization }}
-      CLK_PERIOD: ${{ matrix.clock_period }}
-
-      # Floorplan and global-routing conditions.
-      FLOORPLAN_MODE: ${{ matrix.floorplan_mode }}
-      CORE_AREA_SCALE: ${{ matrix.core_area_scale }}
-      DIE_SIZE: ${{ matrix.die_size }}
-      GRT_ADJ: ${{ matrix.grt_adj }}
-      GRT_SWEEP_VALUES: ${{ matrix.sweep_values }}
-
-      # Diagnostic sweep: timing repair disabled.
-      ENABLE_REPAIR_TIMING: "0"
-
-    steps:
-
-      - name: Check out repository
-        uses: actions/checkout@v4
-
-      # Run directories are generated output. If any were committed to the
-      # repository they arrive with the checkout, the flow refuses to
-      # overwrite them ("Run directory already exists"), and they would also
-      # be uploaded inside every configuration's artifact. Start clean.
-      - name: Remove stale run outputs from the checkout
-        run: |
-          set -euo pipefail
-
-          if [ -d fir_project/runs ]; then
-            echo "WARNING: fir_project/runs came from the repository checkout:"
-            ls fir_project/runs | head -20
-            echo "These are committed generated files; see .gitignore advice."
-          fi
-
-          rm -rf fir_project/runs fir_project/matrix-status
-
-      - name: Set up Python and EDA environment
-        uses: mamba-org/setup-micromamba@v2
-        with:
-          environment-file: ${{ github.workspace }}/fir-filter-cross-design/environment.yml
-          environment-name: fir-pd-flow
-          cache-environment: true
-          init-shell: bash
-          post-cleanup: none
-
-      - name: Configure and verify Sky130HD PDK
-        run: |
-          set -euo pipefail
-
-          source /OpenROAD-flow-scripts/env.sh
-
-          ORFS_PLATFORM="/OpenROAD-flow-scripts/flow/platforms/sky130hd"
-
-          export LIBERTY="$ORFS_PLATFORM/lib/sky130_fd_sc_hd__tt_025C_1v80.lib"
-          export TECH_LEF="$ORFS_PLATFORM/lef/sky130_fd_sc_hd.tlef"
-          export CELL_LEF="$ORFS_PLATFORM/lef/sky130_fd_sc_hd_merged.lef"
-
-          for file in "$LIBERTY" "$TECH_LEF" "$CELL_LEF"; do
-            test -s "$file" || {
-              echo "ERROR: Missing PDK file: $file"
-              exit 1
-            }
-            echo "FOUND: $file"
-          done
-
-          sed -i -E \
-            "s|^export LIBERTY=.*|export LIBERTY=\"$LIBERTY\"|" \
-            config/sky130_example.env
-
-          sed -i -E \
-            "s|^export TECH_LEF=.*|export TECH_LEF=\"$TECH_LEF\"|" \
-            config/sky130_example.env
-
-          sed -i -E \
-            "s|^export CELL_LEF=.*|export CELL_LEF=\"$CELL_LEF\"|" \
-            config/sky130_example.env
-
-      - name: Verify configuration
-        run: |
-          set -euo pipefail
-
-          echo "TAPS=$TAPS"
-          echo "DATA_WIDTH=$DATA_WIDTH"
-          echo "COEFF_WIDTH=$COEFF_WIDTH"
-          echo "ACC_WIDTH=$ACC_WIDTH"
-          echo "UTIL=$UTIL"
-          echo "CLK_PERIOD=$CLK_PERIOD"
-          echo "ENABLE_REPAIR_TIMING=$ENABLE_REPAIR_TIMING"
-          echo "FLOORPLAN_MODE=$FLOORPLAN_MODE"
-          echo "CORE_AREA_SCALE=$CORE_AREA_SCALE"
-          echo "DIE_SIZE=${DIE_SIZE:-not_applicable}"
-          echo "GRT_ADJ=$GRT_ADJ"
-          echo "GRT_SWEEP_VALUES=${GRT_SWEEP_VALUES:-none}"
-          echo "COMPARISON_MODE=${COMPARISON_MODE:-baseline_vs_ai}"
-
-          test "$ENABLE_REPAIR_TIMING" = "0"
-
-          [[ "$TAPS" =~ ^[0-9]+$ ]]
-          (( TAPS >= 4 && TAPS <= 32 && TAPS % 4 == 0 ))
-
-          (( ACC_WIDTH == DATA_WIDTH + COEFF_WIDTH + 8 ))
-
-          case "$FLOORPLAN_MODE" in
-            utilization) ;;
-            fixed) test -n "$DIE_SIZE" ;;
-            *) echo "ERROR: bad FLOORPLAN_MODE=$FLOORPLAN_MODE"; exit 1 ;;
-          esac
-
-      - name: Run FIR physical-design configuration
-        id: physical_flow
-        run: |
-          set -euo pipefail
-
-          source /OpenROAD-flow-scripts/env.sh
-
-          chmod +x scripts/run_fir_flow.sh scripts/run_grt_sweep.sh
-
-          # Fixed floorplan: square die, 5 um margin on every side.
-          if [ "$FLOORPLAN_MODE" = "fixed" ]; then
-            export DIE_WIDTH="$DIE_SIZE"
-            export DIE_HEIGHT="$DIE_SIZE"
-            export CORE_LL_X=5
-            export CORE_LL_Y=5
-            export CORE_UR_X=$(( DIE_SIZE - 5 ))
-            export CORE_UR_Y=$(( DIE_SIZE - 5 ))
-            export FIXED_PLACE_DENSITY=0.85
-          fi
-
-          # Capacity-derating sweep on the saved placement.
-          if [ -n "${GRT_SWEEP_VALUES:-}" ]; then
-            export RUN_GRT_SWEEP=1
-          fi
-
-          echo "Configuration:"
-          echo "TAPS=$TAPS DATA_WIDTH=$DATA_WIDTH ACC_WIDTH=$ACC_WIDTH"
-          echo "FLOORPLAN_MODE=$FLOORPLAN_MODE UTIL=$UTIL CORE_AREA_SCALE=$CORE_AREA_SCALE"
-          echo "CLK_PERIOD=$CLK_PERIOD ns GRT_ADJ=$GRT_ADJ"
-          echo "RUN_GRT_SWEEP=${RUN_GRT_SWEEP:-0} GRT_SWEEP_VALUES=${GRT_SWEEP_VALUES:-none}"
-
-          echo "Contents of fir_project/runs BEFORE the flow starts:"
-          ls fir_project/runs 2>/dev/null || echo "(directory does not exist)"
-
-          # Preserve a baseline run for a paired comparison, then run AI mode.
-          # The AI result remains in fir_project/runs for existing downstream jobs.
-          mkdir -p fir_project/comparison
-          if [ "${COMPARISON_MODE:-baseline_vs_ai}" = "baseline_vs_ai" ]; then
-            echo "===== BASELINE PHYSICAL DESIGN (AI_MODE=0) ====="
-            export AI_MODE=0
-            ./scripts/run_fir_flow.sh
-
-            BASELINE_DIR="fir_project/comparison/baseline/${{ matrix.tag }}"
-            mkdir -p "$BASELINE_DIR"
-            if [ -d fir_project/runs ]; then
-              cp -a fir_project/runs/. "$BASELINE_DIR/runs/"
-            fi
-
-            # Clear only generated run outputs before reusing the same RUN_TAG.
-            rm -rf fir_project/runs
-          fi
-
-          echo "===== AI-ADVISOR PHYSICAL DESIGN (AI_MODE=1) ====="
-          export AI_MODE=1
-          export AI_ADVISOR_TCL="${AI_ADVISOR_TCL:-$GITHUB_WORKSPACE/ai_joint_advisor.tcl}"
-          export AI_ADVICE_DIR="${AI_ADVICE_DIR:-$GITHUB_WORKSPACE/tcl}"
-          test -s "$AI_ADVISOR_TCL" || {
-            echo "ERROR: AI advisor Tcl not found: $AI_ADVISOR_TCL"
-            exit 1
-          }
-          test -d "$AI_ADVICE_DIR" || {
-            echo "ERROR: AI advice directory not found: $AI_ADVICE_DIR"
-            exit 1
-          }
-          ./scripts/run_fir_flow.sh
-
-          # Save a compact manifest identifying the paired runs and run settings.
-          python - <<'PY'
-          import json, os
-          from pathlib import Path
-          out = Path("fir_project/comparison")
-          out.mkdir(parents=True, exist_ok=True)
-          manifest = {
-              "comparison_mode": os.environ.get("COMPARISON_MODE", "baseline_vs_ai"),
-              "ai_mode": 1,
-              "taps": os.environ.get("TAPS"),
-              "data_width": os.environ.get("DATA_WIDTH"),
-              "utilization": os.environ.get("UTIL"),
-              "clock_period_ns": os.environ.get("CLK_PERIOD"),
-              "floorplan_mode": os.environ.get("FLOORPLAN_MODE"),
-              "grt_adj": os.environ.get("GRT_ADJ"),
-          }
-          (out / "comparison_manifest.json").write_text(
-              json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
-          )
-          print(json.dumps(manifest, indent=2))
-          PY
-
-      - name: Record configuration status and failure diagnostics
-        if: always()
-        env:
-          FLOW_OUTCOME: ${{ steps.physical_flow.outcome }}
-
-        run: |
-          set -euo pipefail
-
-          mkdir -p fir_project/matrix-status
-
-          python - <<'PY'
-          import csv
-          import json
-          import os
-          import re
-          from pathlib import Path
-
-          taps = int(os.environ["TAPS"])
-          data_width = int(os.environ["DATA_WIDTH"])
-          coeff_width = int(os.environ["COEFF_WIDTH"])
-          acc_width = int(os.environ["ACC_WIDTH"])
-          utilization = int(os.environ["UTIL"])
-          clock = float(os.environ["CLK_PERIOD"])
-          floorplan_mode = os.environ["FLOORPLAN_MODE"]
-
-          repair_mode = os.environ.get(
-              "ENABLE_REPAIR_TIMING", "1"
-          )
-
-          # The flow names the run directory itself (it contains the
-          # floorplan scale, die size and routing knobs), so locate the
-          # directory instead of rebuilding its name. Each job has exactly
-          # one run directory; the glob guards against stray directories.
-          runs_root = Path("fir_project/runs")
-
-          candidates = sorted(
-              (
-                  path for path in runs_root.glob(
-                      f"fir_t{taps}_dw{data_width}_cw{coeff_width}"
-                      f"_aw{acc_width}_*"
-                  )
-                  if path.is_dir()
-              ),
-              key=lambda path: path.stat().st_mtime,
-              reverse=True,
-          ) if runs_root.is_dir() else []
-
-          if candidates:
-              run_dir = candidates[0]
-              run_id = run_dir.name
-          else:
-              # The flow stopped before creating a run directory
-              # (for example, parameter validation failed).
-              run_id = (
-                  f"fir_t{taps}_dw{data_width}_cw{coeff_width}"
-                  f"_aw{acc_width}_{floorplan_mode}_no_run_dir"
-                  f"_clk{clock:g}"
-              )
-              run_dir = runs_root / run_id
-
-          manifest = {}
-          manifest_path = run_dir / "configuration.json"
-
-          if manifest_path.is_file():
-              try:
-                  manifest = json.loads(
-                      manifest_path.read_text(encoding="utf-8")
-                  )
-              except (OSError, json.JSONDecodeError):
-                  manifest = {}
-
-          stage = "unknown"
-          status_csv = run_dir / "fir_features_status.csv"
-
-          if status_csv.is_file():
-              try:
-                  with status_csv.open(
-                      newline="",
-                      encoding="utf-8-sig"
-                  ) as handle:
-                      rows = list(csv.DictReader(handle))
-
-                  if rows:
-                      stage = (
-                          rows[-1].get("last_completed_stage")
-                          or "unknown"
-                      )
-
-              except (OSError, csv.Error):
-                  pass
-
-          reason = ""
-
-          for log_path in (
-              run_dir / "openroad_log.txt",
-              run_dir / "flow_diagnostics.log",
-              run_dir / "synthesis.log",
-          ):
-
-              if not log_path.is_file():
-                  continue
-
-              try:
-                  lines = log_path.read_text(
-                      encoding="utf-8",
-                      errors="replace"
-                  ).splitlines()
-
-              except OSError:
-                  continue
-
-              matches = [
-                  line.strip()
-                  for line in lines
-                  if re.search(
-                      r"\b(ERROR|FATAL)\b|No access point",
-                      line,
-                      re.I
-                  )
-              ]
-
-              if matches:
-                  reason = matches[-1][-1000:]
-                  break
-
-          record = {
-              "run_id": run_id,
-              "taps": taps,
-              "data_width": data_width,
-              "coeff_width": coeff_width,
-              "acc_width": acc_width,
-              "utilization": utilization,
-              "floorplan_mode": floorplan_mode,
-              # Recorded by the flow; None when the flow did not get far
-              # enough to write configuration.json.
-              "place_density": manifest.get("place_density"),
-              "core_area_scale": manifest.get("core_area_scale"),
-              "route_min_layer": manifest.get("route_min_layer"),
-              "route_max_layer": manifest.get("route_max_layer"),
-              "grt_layer_adjustment": manifest.get("grt_layer_adjustment"),
-              "clock_period": clock,
-              "clock_period_ns": clock,
-              "frequency_mhz": 1000.0 / clock,
-              "repair_timing_enabled": repair_mode == "1",
-              "job_outcome": os.environ.get(
-                  "FLOW_OUTCOME", "unknown"
-              ),
-              "last_completed_stage": stage,
-              "failure_reason": reason,
-          }
-
-          output_file = (
-              Path("fir_project/matrix-status")
-              / f"{run_id}.json"
-          )
-
-          output_file.write_text(
-              json.dumps(record, indent=2) + "\n",
-              encoding="utf-8"
-          )
-
-          print(json.dumps(record, indent=2))
-          PY
-
-      - name: Upload this configuration's artifacts
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: fir-config-${{ matrix.tag }}
-          if-no-files-found: warn
-          retention-days: 14
-          path: |
-            fir-filter-cross-design/fir_project/runs/**
-            fir-filter-cross-design/fir_project/matrix-status/**
-            fir-filter-cross-design/fir_project/comparison/**
+    env: *fir_physical_env
+    steps: *fir_physical_steps
 
   fir-physical-design-width-24:
-    needs: preflight
+    needs:
+      - preflight
+      - ai-advisor-validation
+
     if: ${{ needs.preflight.outputs.expected_count == '576' }}
 
     runs-on: ubuntu-latest
@@ -1660,395 +671,21 @@ jobs:
 
     strategy:
       fail-fast: false
-      max-parallel: 5
+      max-parallel: 2
       matrix: ${{ fromJSON(needs.preflight.outputs.configurations_24) }}
 
-    env:
-      TAPS: ${{ matrix.taps }}
-      DATA_WIDTH: ${{ matrix.data_width }}
-      COEFF_WIDTH: 8
-      ACC_WIDTH: ${{ matrix.acc_width }}
-      UTIL: ${{ matrix.utilization }}
-      CLK_PERIOD: ${{ matrix.clock_period }}
+    env: *fir_physical_env
+    steps: *fir_physical_steps
 
-      # Floorplan and global-routing conditions.
-      FLOORPLAN_MODE: ${{ matrix.floorplan_mode }}
-      CORE_AREA_SCALE: ${{ matrix.core_area_scale }}
-      DIE_SIZE: ${{ matrix.die_size }}
-      GRT_ADJ: ${{ matrix.grt_adj }}
-      GRT_SWEEP_VALUES: ${{ matrix.sweep_values }}
-
-      # Diagnostic sweep: timing repair disabled.
-      ENABLE_REPAIR_TIMING: "0"
-
-    steps:
-
-      - name: Check out repository
-        uses: actions/checkout@v4
-
-      # Run directories are generated output. If any were committed to the
-      # repository they arrive with the checkout, the flow refuses to
-      # overwrite them ("Run directory already exists"), and they would also
-      # be uploaded inside every configuration's artifact. Start clean.
-      - name: Remove stale run outputs from the checkout
-        run: |
-          set -euo pipefail
-
-          if [ -d fir_project/runs ]; then
-            echo "WARNING: fir_project/runs came from the repository checkout:"
-            ls fir_project/runs | head -20
-            echo "These are committed generated files; see .gitignore advice."
-          fi
-
-          rm -rf fir_project/runs fir_project/matrix-status
-
-      - name: Set up Python and EDA environment
-        uses: mamba-org/setup-micromamba@v2
-        with:
-          environment-file: ${{ github.workspace }}/fir-filter-cross-design/environment.yml
-          environment-name: fir-pd-flow
-          cache-environment: true
-          init-shell: bash
-          post-cleanup: none
-
-      - name: Configure and verify Sky130HD PDK
-        run: |
-          set -euo pipefail
-
-          source /OpenROAD-flow-scripts/env.sh
-
-          ORFS_PLATFORM="/OpenROAD-flow-scripts/flow/platforms/sky130hd"
-
-          export LIBERTY="$ORFS_PLATFORM/lib/sky130_fd_sc_hd__tt_025C_1v80.lib"
-          export TECH_LEF="$ORFS_PLATFORM/lef/sky130_fd_sc_hd.tlef"
-          export CELL_LEF="$ORFS_PLATFORM/lef/sky130_fd_sc_hd_merged.lef"
-
-          for file in "$LIBERTY" "$TECH_LEF" "$CELL_LEF"; do
-            test -s "$file" || {
-              echo "ERROR: Missing PDK file: $file"
-              exit 1
-            }
-            echo "FOUND: $file"
-          done
-
-          sed -i -E \
-            "s|^export LIBERTY=.*|export LIBERTY=\"$LIBERTY\"|" \
-            config/sky130_example.env
-
-          sed -i -E \
-            "s|^export TECH_LEF=.*|export TECH_LEF=\"$TECH_LEF\"|" \
-            config/sky130_example.env
-
-          sed -i -E \
-            "s|^export CELL_LEF=.*|export CELL_LEF=\"$CELL_LEF\"|" \
-            config/sky130_example.env
-
-      - name: Verify configuration
-        run: |
-          set -euo pipefail
-
-          echo "TAPS=$TAPS"
-          echo "DATA_WIDTH=$DATA_WIDTH"
-          echo "COEFF_WIDTH=$COEFF_WIDTH"
-          echo "ACC_WIDTH=$ACC_WIDTH"
-          echo "UTIL=$UTIL"
-          echo "CLK_PERIOD=$CLK_PERIOD"
-          echo "ENABLE_REPAIR_TIMING=$ENABLE_REPAIR_TIMING"
-          echo "FLOORPLAN_MODE=$FLOORPLAN_MODE"
-          echo "CORE_AREA_SCALE=$CORE_AREA_SCALE"
-          echo "DIE_SIZE=${DIE_SIZE:-not_applicable}"
-          echo "GRT_ADJ=$GRT_ADJ"
-          echo "GRT_SWEEP_VALUES=${GRT_SWEEP_VALUES:-none}"
-          echo "COMPARISON_MODE=${COMPARISON_MODE:-baseline_vs_ai}"
-
-          test "$ENABLE_REPAIR_TIMING" = "0"
-
-          [[ "$TAPS" =~ ^[0-9]+$ ]]
-          (( TAPS >= 4 && TAPS <= 32 && TAPS % 4 == 0 ))
-
-          (( ACC_WIDTH == DATA_WIDTH + COEFF_WIDTH + 8 ))
-
-          case "$FLOORPLAN_MODE" in
-            utilization) ;;
-            fixed) test -n "$DIE_SIZE" ;;
-            *) echo "ERROR: bad FLOORPLAN_MODE=$FLOORPLAN_MODE"; exit 1 ;;
-          esac
-
-      - name: Run FIR physical-design configuration
-        id: physical_flow
-        run: |
-          set -euo pipefail
-
-          source /OpenROAD-flow-scripts/env.sh
-
-          chmod +x scripts/run_fir_flow.sh scripts/run_grt_sweep.sh
-
-          # Fixed floorplan: square die, 5 um margin on every side.
-          if [ "$FLOORPLAN_MODE" = "fixed" ]; then
-            export DIE_WIDTH="$DIE_SIZE"
-            export DIE_HEIGHT="$DIE_SIZE"
-            export CORE_LL_X=5
-            export CORE_LL_Y=5
-            export CORE_UR_X=$(( DIE_SIZE - 5 ))
-            export CORE_UR_Y=$(( DIE_SIZE - 5 ))
-            export FIXED_PLACE_DENSITY=0.85
-          fi
-
-          # Capacity-derating sweep on the saved placement.
-          if [ -n "${GRT_SWEEP_VALUES:-}" ]; then
-            export RUN_GRT_SWEEP=1
-          fi
-
-          echo "Configuration:"
-          echo "TAPS=$TAPS DATA_WIDTH=$DATA_WIDTH ACC_WIDTH=$ACC_WIDTH"
-          echo "FLOORPLAN_MODE=$FLOORPLAN_MODE UTIL=$UTIL CORE_AREA_SCALE=$CORE_AREA_SCALE"
-          echo "CLK_PERIOD=$CLK_PERIOD ns GRT_ADJ=$GRT_ADJ"
-          echo "RUN_GRT_SWEEP=${RUN_GRT_SWEEP:-0} GRT_SWEEP_VALUES=${GRT_SWEEP_VALUES:-none}"
-
-          echo "Contents of fir_project/runs BEFORE the flow starts:"
-          ls fir_project/runs 2>/dev/null || echo "(directory does not exist)"
-
-          # Preserve a baseline run for a paired comparison, then run AI mode.
-          # The AI result remains in fir_project/runs for existing downstream jobs.
-          mkdir -p fir_project/comparison
-          if [ "${COMPARISON_MODE:-baseline_vs_ai}" = "baseline_vs_ai" ]; then
-            echo "===== BASELINE PHYSICAL DESIGN (AI_MODE=0) ====="
-            export AI_MODE=0
-            ./scripts/run_fir_flow.sh
-
-            BASELINE_DIR="fir_project/comparison/baseline/${{ matrix.tag }}"
-            mkdir -p "$BASELINE_DIR"
-            if [ -d fir_project/runs ]; then
-              cp -a fir_project/runs/. "$BASELINE_DIR/runs/"
-            fi
-
-            # Clear only generated run outputs before reusing the same RUN_TAG.
-            rm -rf fir_project/runs
-          fi
-
-          echo "===== AI-ADVISOR PHYSICAL DESIGN (AI_MODE=1) ====="
-          export AI_MODE=1
-          export AI_ADVISOR_TCL="${AI_ADVISOR_TCL:-$GITHUB_WORKSPACE/ai_joint_advisor.tcl}"
-          export AI_ADVICE_DIR="${AI_ADVICE_DIR:-$GITHUB_WORKSPACE/tcl}"
-          test -s "$AI_ADVISOR_TCL" || {
-            echo "ERROR: AI advisor Tcl not found: $AI_ADVISOR_TCL"
-            exit 1
-          }
-          test -d "$AI_ADVICE_DIR" || {
-            echo "ERROR: AI advice directory not found: $AI_ADVICE_DIR"
-            exit 1
-          }
-          ./scripts/run_fir_flow.sh
-
-          # Save a compact manifest identifying the paired runs and run settings.
-          python - <<'PY'
-          import json, os
-          from pathlib import Path
-          out = Path("fir_project/comparison")
-          out.mkdir(parents=True, exist_ok=True)
-          manifest = {
-              "comparison_mode": os.environ.get("COMPARISON_MODE", "baseline_vs_ai"),
-              "ai_mode": 1,
-              "taps": os.environ.get("TAPS"),
-              "data_width": os.environ.get("DATA_WIDTH"),
-              "utilization": os.environ.get("UTIL"),
-              "clock_period_ns": os.environ.get("CLK_PERIOD"),
-              "floorplan_mode": os.environ.get("FLOORPLAN_MODE"),
-              "grt_adj": os.environ.get("GRT_ADJ"),
-          }
-          (out / "comparison_manifest.json").write_text(
-              json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
-          )
-          print(json.dumps(manifest, indent=2))
-          PY
-
-      - name: Record configuration status and failure diagnostics
-        if: always()
-        env:
-          FLOW_OUTCOME: ${{ steps.physical_flow.outcome }}
-
-        run: |
-          set -euo pipefail
-
-          mkdir -p fir_project/matrix-status
-
-          python - <<'PY'
-          import csv
-          import json
-          import os
-          import re
-          from pathlib import Path
-
-          taps = int(os.environ["TAPS"])
-          data_width = int(os.environ["DATA_WIDTH"])
-          coeff_width = int(os.environ["COEFF_WIDTH"])
-          acc_width = int(os.environ["ACC_WIDTH"])
-          utilization = int(os.environ["UTIL"])
-          clock = float(os.environ["CLK_PERIOD"])
-          floorplan_mode = os.environ["FLOORPLAN_MODE"]
-
-          repair_mode = os.environ.get(
-              "ENABLE_REPAIR_TIMING", "1"
-          )
-
-          # The flow names the run directory itself (it contains the
-          # floorplan scale, die size and routing knobs), so locate the
-          # directory instead of rebuilding its name. Each job has exactly
-          # one run directory; the glob guards against stray directories.
-          runs_root = Path("fir_project/runs")
-
-          candidates = sorted(
-              (
-                  path for path in runs_root.glob(
-                      f"fir_t{taps}_dw{data_width}_cw{coeff_width}"
-                      f"_aw{acc_width}_*"
-                  )
-                  if path.is_dir()
-              ),
-              key=lambda path: path.stat().st_mtime,
-              reverse=True,
-          ) if runs_root.is_dir() else []
-
-          if candidates:
-              run_dir = candidates[0]
-              run_id = run_dir.name
-          else:
-              # The flow stopped before creating a run directory
-              # (for example, parameter validation failed).
-              run_id = (
-                  f"fir_t{taps}_dw{data_width}_cw{coeff_width}"
-                  f"_aw{acc_width}_{floorplan_mode}_no_run_dir"
-                  f"_clk{clock:g}"
-              )
-              run_dir = runs_root / run_id
-
-          manifest = {}
-          manifest_path = run_dir / "configuration.json"
-
-          if manifest_path.is_file():
-              try:
-                  manifest = json.loads(
-                      manifest_path.read_text(encoding="utf-8")
-                  )
-              except (OSError, json.JSONDecodeError):
-                  manifest = {}
-
-          stage = "unknown"
-          status_csv = run_dir / "fir_features_status.csv"
-
-          if status_csv.is_file():
-              try:
-                  with status_csv.open(
-                      newline="",
-                      encoding="utf-8-sig"
-                  ) as handle:
-                      rows = list(csv.DictReader(handle))
-
-                  if rows:
-                      stage = (
-                          rows[-1].get("last_completed_stage")
-                          or "unknown"
-                      )
-
-              except (OSError, csv.Error):
-                  pass
-
-          reason = ""
-
-          for log_path in (
-              run_dir / "openroad_log.txt",
-              run_dir / "flow_diagnostics.log",
-              run_dir / "synthesis.log",
-          ):
-
-              if not log_path.is_file():
-                  continue
-
-              try:
-                  lines = log_path.read_text(
-                      encoding="utf-8",
-                      errors="replace"
-                  ).splitlines()
-
-              except OSError:
-                  continue
-
-              matches = [
-                  line.strip()
-                  for line in lines
-                  if re.search(
-                      r"\b(ERROR|FATAL)\b|No access point",
-                      line,
-                      re.I
-                  )
-              ]
-
-              if matches:
-                  reason = matches[-1][-1000:]
-                  break
-
-          record = {
-              "run_id": run_id,
-              "taps": taps,
-              "data_width": data_width,
-              "coeff_width": coeff_width,
-              "acc_width": acc_width,
-              "utilization": utilization,
-              "floorplan_mode": floorplan_mode,
-              # Recorded by the flow; None when the flow did not get far
-              # enough to write configuration.json.
-              "place_density": manifest.get("place_density"),
-              "core_area_scale": manifest.get("core_area_scale"),
-              "route_min_layer": manifest.get("route_min_layer"),
-              "route_max_layer": manifest.get("route_max_layer"),
-              "grt_layer_adjustment": manifest.get("grt_layer_adjustment"),
-              "clock_period": clock,
-              "clock_period_ns": clock,
-              "frequency_mhz": 1000.0 / clock,
-              "repair_timing_enabled": repair_mode == "1",
-              "job_outcome": os.environ.get(
-                  "FLOW_OUTCOME", "unknown"
-              ),
-              "last_completed_stage": stage,
-              "failure_reason": reason,
-          }
-
-          output_file = (
-              Path("fir_project/matrix-status")
-              / f"{run_id}.json"
-          )
-
-          output_file.write_text(
-              json.dumps(record, indent=2) + "\n",
-              encoding="utf-8"
-          )
-
-          print(json.dumps(record, indent=2))
-          PY
-
-      - name: Upload this configuration's artifacts
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: fir-config-${{ matrix.tag }}
-          if-no-files-found: warn
-          retention-days: 14
-          path: |
-            fir-filter-cross-design/fir_project/runs/**
-            fir-filter-cross-design/fir_project/matrix-status/**
-            fir-filter-cross-design/fir_project/comparison/**
-
-  # --------------------------------------------------
-  # AI ADVISOR VALIDATION
-  # --------------------------------------------------
+  # ==================================================
+  # JOINT AI ADVISOR FILE VALIDATION
+  # ==================================================
 
   ai-advisor-validation:
     name: Validate Joint AI advisor files
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
 
-    # The existing workflow defaults to fir-filter-cross-design.
-    # The advisor files are expected at repository root.
     defaults:
       run:
         working-directory: .
@@ -2062,122 +699,97 @@ jobs:
         run: |
           set -euo pipefail
 
-          required_files=(
-            ai_joint_advisor.tcl
-            model_config.json
-            joint_recommendations.csv
-          )
-
-          for file in "${required_files[@]}"; do
-            if [ ! -s "$file" ]; then
-              echo "::error::Required AI advisor file is missing or empty: $file"
+          for file in \
+            ai_joint_advisor.tcl \
+            model_config.json \
+            joint_recommendations.csv \
+            model_metrics.csv
+          do
+            test -s "$file" || {
+              echo "::error::Missing or empty advisor file: $file"
               exit 1
-            fi
-            echo "FOUND: $file"
+            }
           done
 
-          if [ ! -d models ] || ! find models -type f -print -quit | grep -q .; then
-            echo "::error::models/ is missing or contains no files"
-            exit 1
-          fi
+          test -d models
+          test -d tcl
 
-          if [ ! -d tcl ] || ! find tcl -type f -name 'advice_*.tcl' -print -quit | grep -q .; then
-            echo "::error::No advice_*.tcl files found under root tcl/"
-            exit 1
-          fi
+          find models -type f -print -quit | grep -q .
+          find tcl -type f -name 'advice_*.tcl' -print -quit | grep -q .
 
-          echo "Advice file count: $(find tcl -type f -name 'advice_*.tcl' | wc -l)"
-
-      - name: Validate model configuration JSON
+      - name: Validate JSON
         run: python3 -m json.tool model_config.json > /dev/null
 
       - name: Validate recommendation CSV
         run: |
           set -euo pipefail
+
           python3 - <<'PY'
           import csv
           from pathlib import Path
 
-          path = Path("joint_recommendations.csv")
-          with path.open(newline="", encoding="utf-8-sig") as f:
-              reader = csv.reader(f)
+          with Path("joint_recommendations.csv").open(
+              newline="", encoding="utf-8-sig"
+          ) as handle:
+              reader = csv.reader(handle)
               header = next(reader, None)
-              if not header or not any(cell.strip() for cell in header):
-                  raise SystemExit("joint_recommendations.csv has no usable header")
-              rows = sum(1 for row in reader if any(cell.strip() for cell in row))
 
-          print(f"CSV columns: {len(header)}")
-          print(f"Recommendation rows: {rows}")
+              if not header:
+                  raise SystemExit("Recommendation CSV has no header")
+
+              rows = sum(
+                  1 for row in reader
+                  if any(cell.strip() for cell in row)
+              )
+
+          print(f"Columns: {len(header)}")
+          print(f"Rows: {rows}")
+
           if rows == 0:
-              raise SystemExit("joint_recommendations.csv contains no data rows")
+              raise SystemExit("Recommendation CSV contains no data")
           PY
 
-      - name: Check Tcl files are syntactically complete
+      - name: Validate Tcl advisor and advice files
         run: |
           set -euo pipefail
 
-          # GitHub-hosted Ubuntu runners normally include sudo and apt-get.
-          # Handle root/container environments too, and fail with a clear
-          # diagnostic instead of an unexplained exit code 127.
-          if ! command -v tclsh >/dev/null 2>&1; then
-            if ! command -v apt-get >/dev/null 2>&1; then
-              echo "::error::tclsh is missing and apt-get is unavailable to install Tcl."
-              exit 1
-            fi
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends tcl
 
-            if [ "$(id -u)" -eq 0 ]; then
-              apt-get update
-              DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends tcl
-            elif command -v sudo >/dev/null 2>&1; then
-              sudo apt-get update
-              sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends tcl
-            else
-              echo "::error::Tcl is missing and neither root access nor sudo is available."
-              exit 1
-            fi
-          fi
+          tclsh <<'TCL'
+          source ai_joint_advisor.tcl
 
-          command -v tclsh
+          set files [glob -nocomplain tcl/advice_*.tcl]
 
-          while IFS= read -r -d '' file; do
-            echo "Checking Tcl completeness: $file"
-            tclsh /dev/stdin "$file" <<'TCL'
-          set path [lindex $argv 0]
-          set fh [open $path r]
-          set contents [read $fh]
-          close $fh
-          if {![info complete $contents]} {
-              puts stderr "Incomplete Tcl script: $path"
-              exit 1
+          if {[llength $files] == 0} {
+              error "No advice_*.tcl files found"
           }
-          TCL
-          done < <(
-            find . -type f -name '*.tcl' \
-              -not -path './.git/*' -print0
-          )
 
-      - name: Check Python syntax without running physical-design jobs
+          set passed 0
+
+          foreach file $files {
+              if {[catch {fir_ai_load_advice $file} message]} {
+                  puts stderr "INVALID: $file: $message"
+                  exit 1
+              }
+              incr passed
+          }
+
+          puts "Validated $passed advice files."
+          TCL
+
+      - name: Validate Python syntax
         run: |
           set -euo pipefail
-          while IFS= read -r -d '' file; do
-            echo "Checking Python syntax: $file"
-            python3 -m py_compile "$file"
-          done < <(
-            find . -type f -name '*.py' \
-              -not -path './.git/*' \
-              -not -path './fir-filter-cross-design/fir_project/runs/*' \
-              -print0
-          )
 
-      - name: Report validation scope
-        run: |
-          echo "AI advisor file/configuration checks passed."
-          echo "This job does not retrain models or run OpenROAD."
-          echo "The FIR physical-design and dataset jobs remain separate."
+          python3 -m compileall -q \
+            FIR-filter-main/fir-filter-cross-design/scripts
 
-  # --------------------------------------------------
+          echo "Python syntax checks passed."
+
+  # ==================================================
   # COMBINE RESULTS
-  # --------------------------------------------------
+  # ==================================================
 
   combine-results:
     needs:
@@ -2206,7 +818,6 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-
       - name: Check out repository
         uses: actions/checkout@v4
 
@@ -2214,27 +825,27 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           pattern: fir-config-*
-          path: fir-filter-cross-design/artifacts
+          path: FIR-filter-main/fir-filter-cross-design/artifacts
           merge-multiple: false
-          if-no-artifact-found: error
+          if-no-artifact-found: warn
 
       - name: Verify downloaded artifacts
         run: |
           set -euo pipefail
 
-          echo "Downloaded artifacts:"
+          test -d artifacts || {
+            echo "::error::No artifacts directory found"
+            exit 1
+          }
 
-          if [ -d artifacts ]; then
-            find artifacts -type f -print | sed -n '1,50p'
-          else
-            echo "ERROR: artifacts directory not found"
+          find artifacts -type f -print | head -50
+
+          if ! find artifacts -type f -print -quit | grep -q .; then
+            echo "::error::No files were downloaded"
             exit 1
           fi
 
-          test -d artifacts
-
       - name: Build combined CSV
-        continue-on-error: true
         env:
           RUN_MODE: ${{ inputs.run_mode || 'single' }}
           SINGLE_TAPS: ${{ inputs.taps || '8' }}
@@ -2244,8 +855,6 @@ jobs:
 
         run: |
           set -euo pipefail
-
-          test -s scripts/combine_fir_results.py
 
           python3 scripts/combine_fir_results.py \
             --artifacts artifacts \
@@ -2258,21 +867,19 @@ jobs:
             --clock-periods "5,7.5,10,12.5"
 
           test -s combined_fir_features.csv
-
-          echo "Combined FIR CSV generated successfully."
           ls -lh combined_fir_features.csv
 
       - name: Build ML dataset
         run: |
           set -euo pipefail
 
-          test -s scripts/build_fir_dataset.py
-
           python3 scripts/build_fir_dataset.py \
             --artifacts artifacts \
             --output fir_dataset.csv
 
           test -s fir_dataset.csv
+          test -s fir_dataset_columns.json
+
           ls -lh fir_dataset.csv fir_dataset_columns.json
 
       - name: Upload ML dataset
@@ -2280,16 +887,16 @@ jobs:
         with:
           name: fir-ml-dataset-${{ github.run_number }}
           path: |
-            fir-filter-cross-design/fir_dataset.csv
-            fir-filter-cross-design/fir_dataset_columns.json
+            FIR-filter-main/fir-filter-cross-design/fir_dataset.csv
+            FIR-filter-main/fir-filter-cross-design/fir_dataset_columns.json
           if-no-files-found: error
           retention-days: 30
 
       - name: Upload combined CSV
-        if: ${{ hashFiles('fir-filter-cross-design/combined_fir_features.csv') != '' }}
+        if: ${{ success() && hashFiles('FIR-filter-main/fir-filter-cross-design/combined_fir_features.csv') != '' }}
         uses: actions/upload-artifact@v4
         with:
           name: fir-combined-results-${{ github.run_number }}
-          path: fir-filter-cross-design/combined_fir_features.csv
-          if-no-files-found: warn
+          path: FIR-filter-main/fir-filter-cross-design/combined_fir_features.csv
+          if-no-files-found: error
           retention-days: 14
