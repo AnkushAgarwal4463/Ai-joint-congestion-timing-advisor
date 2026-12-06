@@ -2280,7 +2280,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: fir-ml-dataset-${{ github.run_number }}
-         path: |
+          path: |
             FIR-filter-main/fir-filter-cross-design/fir_dataset.csv
             FIR-filter-main/fir-filter-cross-design/fir_dataset_columns.json
           if-no-files-found: error
@@ -2295,4 +2295,3 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-can you chnag ethe path in this workflow as is it getting failed at preflight
