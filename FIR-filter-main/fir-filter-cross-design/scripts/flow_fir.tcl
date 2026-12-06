@@ -392,9 +392,22 @@ if {$ai_mode == 1} {
     if {![file readable $::env(AI_ADVISOR_TCL)]} {
         error "AI advisor Tcl is not readable: $::env(AI_ADVISOR_TCL)"
     }
-    if {![info exists ::env(AI_ADVICE_TCL)] &&
-        (![info exists ::env(AI_ADVICE_DIR)] || $::env(AI_ADVICE_DIR) eq "")} {
+    set advice_tcl ""
+    set advice_dir ""
+    if {[info exists ::env(AI_ADVICE_TCL)]} {
+        set advice_tcl $::env(AI_ADVICE_TCL)
+    }
+    if {[info exists ::env(AI_ADVICE_DIR)]} {
+        set advice_dir $::env(AI_ADVICE_DIR)
+    }
+    if {$advice_tcl eq "" && $advice_dir eq ""} {
         error "AI_MODE=1 requires AI_ADVICE_DIR or AI_ADVICE_TCL"
+    }
+    if {$advice_tcl ne "" && ![file readable $advice_tcl]} {
+        error "AI advice Tcl is not readable: $advice_tcl"
+    }
+    if {$advice_tcl eq "" && ![file isdirectory $advice_dir]} {
+        error "AI advice directory does not exist: $advice_dir"
     }
 
     if {[catch {
