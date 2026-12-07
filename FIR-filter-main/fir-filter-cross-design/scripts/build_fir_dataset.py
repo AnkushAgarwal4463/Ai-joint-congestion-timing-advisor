@@ -1,22 +1,17 @@
+
 #!/usr/bin/env python3
 """Build the FIR ML dataset from downloaded run folders.
 
-Reads every run directory found under --artifacts (any folder holding
-run_conditions.csv, preplacement_features.csv and physical_targets.csv) and
-writes:
+Reads run directories containing:
+    run_conditions.csv
+    preplacement_features.csv
+    physical_targets.csv
 
-    fir_dataset.csv          one row per run x global-routing capacity point
-    fir_dataset_columns.json which columns are predictors and which are targets
+Comparison copies are excluded to prevent duplicate run IDs.
 
-Rows
-----
-  source = main_flow   the production global-routing result of the run
-  source = grt_sweep   one row per capacity-derating point of the saved
-                       placement (grt_sweep_summary.csv), if the sweep ran
-
-Placement-level targets (wirelength, timing, via count, DRC) come from the
-main flow and are repeated on that run's sweep rows; they do not depend on
-the capacity derating.
+Writes:
+    fir_dataset.csv
+    fir_dataset_columns.json
 
 Unavailable values stay empty. Nothing is estimated or filled in.
 Standard library only.
@@ -42,9 +37,7 @@ PLACEMENT_TARGETS = (
     "design_area_um2",
 )
 
-# Run conditions that are known before placement and may be used as inputs.
-# RTL parameters (taps, widths), identifiers and free text are excluded on
-# purpose: the model must generalize across designs.
+# Run conditions known before placement.
 CONDITION_PREDICTORS = (
     "requested_utilization_percent",
     "floorplan_utilization_percent",
@@ -74,7 +67,7 @@ IDENTIFIERS = (
     "geometry_source",
 )
 
-# RTL parameters: recorded for traceability, never predictors.
+# RTL parameters are recorded for traceability, never used as predictors.
 RTL_PARAMETERS = ("taps", "data_width", "coeff_width", "acc_width")
 
 
@@ -104,17 +97,39 @@ def is_number(text: str) -> bool:
         return False
 
 
+def discover_run_dirs(root: Path) -> list[Path]:
+    """Find primary run directories, excluding comparison copies."""
+
+    run_dirs = set()
+
+    for conditions_file in root.rglob("run_conditions.csv"):
+        run_dir = conditions_file.parent
+
+        relative_parts = run_dir.relative_to(root).parts
+
+        # Comparison/baseline runs are copies of primary runs.
+        if any(part.casefold() == "comparison"
+               for part in relative_parts):
+            continue
+
+        run_dirs.add(run_dir)
+
+    return sorted(run_dirs)
+
+
 def grt_columns(row: dict[str, str]) -> dict[str, str]:
-    """GRT resource/demand/usage/overflow columns, excluding 'initial_'."""
+    """Return GRT metrics, excluding configuration fields."""
+
+    excluded = {
+        "grt_layer_adjustment",
+        "grt_congestion_iterations",
+        "grt_routing_layers",
+    }
+
     return {
         key: value
         for key, value in row.items()
-        if key.startswith("grt_")
-        and key not in (
-            "grt_layer_adjustment",
-            "grt_congestion_iterations",
-            "grt_routing_layers",
-        )
+        if key.startswith("grt_") and key not in excluded
     }
 
 
@@ -163,11 +178,15 @@ def build_rows(run_dir: Path) -> list[dict[str, str]]:
     for sweep in read_rows(run_dir / "grt_sweep_summary.csv"):
         point = dict(base)
         point["source"] = "grt_sweep"
-        point["grt_layer_adjustment"] = sweep.get("grt_layer_adjustment", "")
+        point["grt_layer_adjustment"] = sweep.get(
+            "grt_layer_adjustment", ""
+        )
         point["grt_congestion_iterations"] = sweep.get(
             "grt_congestion_iterations", ""
         )
-        point["grt_routing_layers"] = sweep.get("grt_routing_layers", "")
+        point["grt_routing_layers"] = sweep.get(
+            "grt_routing_layers", ""
+        )
         point.update(grt_columns(sweep))
         rows.append(point)
 
@@ -175,12 +194,23 @@ def build_rows(run_dir: Path) -> list[dict[str, str]]:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--artifacts", required=True,
-                        help="folder containing the downloaded run folders")
-    parser.add_argument("--output", default="fir_dataset.csv")
-    parser.add_argument("--columns-output", default=None,
-                        help="defaults to <output stem>_columns.json")
+    parser = argparse.ArgumentParser(
+        description=__doc__.splitlines()[0]
+    )
+    parser.add_argument(
+        "--artifacts",
+        required=True,
+        help="Folder containing downloaded run folders",
+    )
+    parser.add_argument(
+        "--output",
+        default="fir_dataset.csv",
+    )
+    parser.add_argument(
+        "--columns-output",
+        default=None,
+        help="Defaults to <output stem>_columns.json",
+    )
     args = parser.parse_args()
 
     root = Path(args.artifacts)
@@ -189,27 +219,49 @@ def main() -> int:
         print(f"ERROR: not a folder: {root}", file=sys.stderr)
         return 1
 
-    run_dirs = sorted(
-        path.parent for path in root.rglob("run_conditions.csv")
-    )
+    # Discover primary runs only. Comparison copies are excluded.
+    run_dirs = discover_run_dirs(root)
+
+    if not run_dirs:
+        print("ERROR: no run directories found.", file=sys.stderr)
+        return 1
 
     all_rows: list[dict[str, str]] = []
     skipped = 0
 
+    # Keep track of run IDs to prevent duplicate dataset entries.
+    seen_run_ids: dict[str, Path] = {}
+
     for run_dir in run_dirs:
         rows = build_rows(run_dir)
 
-        if rows:
-            all_rows.extend(rows)
-        else:
+        if not rows:
             skipped += 1
-            print(f"WARNING: incomplete run skipped: {run_dir}",
-                  file=sys.stderr)
+            print(
+                f"WARNING: incomplete run skipped: {run_dir}",
+                file=sys.stderr,
+            )
+            continue
+
+        run_id = rows[0]["run_id"]
+
+        if run_id in seen_run_ids:
+            print(
+                f"ERROR: duplicate run_id {run_id}\n"
+                f"  First occurrence : {seen_run_ids[run_id]}\n"
+                f"  Duplicate         : {run_dir}",
+                file=sys.stderr,
+            )
+            return 2
+
+        seen_run_ids[run_id] = run_dir
+        all_rows.extend(rows)
 
     if not all_rows:
         print("ERROR: no complete runs found.", file=sys.stderr)
         return 1
 
+    # Collect all output columns.
     fields: list[str] = []
 
     for row in all_rows:
@@ -226,11 +278,16 @@ def main() -> int:
 
     targets = [
         key for key in fields
-        if key in PLACEMENT_TARGETS or key.startswith("grt_")
-        and key not in (
-            "grt_layer_adjustment",
-            "grt_congestion_iterations",
-            "grt_routing_layers",
+        if (
+            key in PLACEMENT_TARGETS
+            or (
+                key.startswith("grt_")
+                and key not in (
+                    "grt_layer_adjustment",
+                    "grt_congestion_iterations",
+                    "grt_routing_layers",
+                )
+            )
         )
     ]
 
@@ -243,23 +300,27 @@ def main() -> int:
     ]
 
     columns = {
-        "identifiers": [k for k in IDENTIFIERS if k in fields],
+        "identifiers": [
+            key for key in IDENTIFIERS if key in fields
+        ],
         "rtl_parameters_do_not_use_as_predictors": [
-            k for k in RTL_PARAMETERS if k in fields
+            key for key in RTL_PARAMETERS if key in fields
         ],
         "netlist_features_predictors": netlist_features,
         "run_condition_predictors": [
-            k for k in CONDITION_PREDICTORS if k in fields
+            key for key in CONDITION_PREDICTORS if key in fields
         ],
         "targets": targets,
         "recommended_continuous_targets": [
-            k for k in ("grt_usage_percent",
-                        "grt_total_demand",
-                        "grt_total_resource",
-                        "grt_total_overflow",
-                        "grt_max_horizontal_overflow",
-                        "grt_max_vertical_overflow")
-            if k in fields
+            key for key in (
+                "grt_usage_percent",
+                "grt_total_demand",
+                "grt_total_resource",
+                "grt_total_overflow",
+                "grt_max_horizontal_overflow",
+                "grt_max_vertical_overflow",
+            )
+            if key in fields
         ],
         "group_column_for_cross_design_validation": "design_id",
     }
@@ -269,27 +330,37 @@ def main() -> int:
         if args.columns_output
         else output.with_name(output.stem + "_columns.json")
     )
-    columns_path.write_text(json.dumps(columns, indent=2) + "\n",
-                            encoding="utf-8")
 
-    sweep_rows = sum(1 for row in all_rows if row["source"] == "grt_sweep")
+    columns_path.write_text(
+        json.dumps(columns, indent=2) + "\n",
+        encoding="utf-8",
+    )
+
+    sweep_rows = sum(
+        1 for row in all_rows if row["source"] == "grt_sweep"
+    )
+
     overflow_rows = sum(
-        1 for row in all_rows
+        1
+        for row in all_rows
         if is_number(row.get("grt_total_overflow", ""))
         and float(row["grt_total_overflow"]) > 0
     )
 
-    print(f"Runs used           : {len(run_dirs) - skipped} "
-          f"(skipped {skipped})")
-    print(f"Rows written        : {len(all_rows)} "
-          f"({sweep_rows} sweep rows)")
-    print(f"Rows with overflow  : {overflow_rows}")
-    print(f"Columns             : {len(fields)}")
+    print(f"Run directories found : {len(run_dirs)}")
+    print(f"Unique runs used      : {len(seen_run_ids)}")
+    print(f"Skipped runs          : {skipped}")
+    print(f"Rows written          : {len(all_rows)}")
+    print(f"GRT sweep rows        : {sweep_rows}")
+    print(f"Rows with overflow    : {overflow_rows}")
+    print(f"Columns               : {len(fields)}")
     print(f"Wrote {output} and {columns_path}")
 
     if overflow_rows == 0:
-        print("NOTE: no row has positive overflow. Train on the continuous "
-              "usage targets, or extend the capacity sweep.")
+        print(
+            "NOTE: no row has positive overflow. "
+            "Train on continuous usage targets, or extend the capacity sweep."
+        )
 
     return 0
 
