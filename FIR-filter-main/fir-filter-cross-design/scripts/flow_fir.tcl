@@ -1,20 +1,28 @@
+
 # FIR physical-design flow for OpenROAD / Sky130HD.
 #
 # Supports:
-#   FLOORPLAN_MODE=utilization  (die/core from FLOORPLAN_UTIL; DIE_*/CORE_* ignored)
-#   FLOORPLAN_MODE=fixed        (explicit die/core in microns; UTIL ignored)
+#   FLOORPLAN_MODE=utilization
+#   FLOORPLAN_MODE=fixed
 #
-# Global-routing resource knobs (all optional):
-#   ROUTE_MIN_LAYER / ROUTE_MAX_LAYER : routing layer range (default met1-met5)
-#   GRT_ADJ                           : capacity derating 0 <= x < 1 (default 0)
+# Global-routing controls:
+#   ROUTE_MIN_LAYER / ROUTE_MAX_LAYER
+#   GRT_ADJ
 #
 # Dataset policy:
-# Synthesized-netlist features are circuit predictors.
-# Placement/routing measurements are physical targets.
-# Floorplan conditions are recorded separately.
+#   Synthesized-netlist features = predictors
+#   Placement/routing measurements = physical targets
+#   Floorplan and AI settings = recorded conditions
+#
+# Diagnostic contract with run_fir_flow.sh:
+#   PLACEMENT_DENSITY_USED: <number>
+#   AI_APPLIED: true|false
+#   AI_ADVICE_FOUND: true|false|unknown
+#   AI_ADVICE_APPLIED: true|false
+#   AI_PLACEMENT_STATUS: BASELINE|AI_APPLIED|AI_NOOP
 
 # ------------------------------------------------------------
-# 0. Small helpers
+# 0. Helpers
 # ------------------------------------------------------------
 
 proc fir_env {name default} {
@@ -23,145 +31,6 @@ proc fir_env {name default} {
     }
     return $default
 }
-
-# ------------------------------------------------------------
-# 1. Validate environment variables
-# ------------------------------------------------------------
-
-foreach var {
-    TECH_LEF CELL_LEF LIBERTY NETLIST SDC RUN_DIR
-    PLACE_DENSITY FLOORPLAN_MODE
-} {
-    if {![info exists ::env($var)] || $::env($var) eq ""} {
-        puts stderr "ERROR: required environment variable $var is not set"
-        exit 1
-    }
-}
-
-set floorplan_mode $::env(FLOORPLAN_MODE)
-
-if {$floorplan_mode ni {utilization fixed}} {
-    puts stderr "ERROR: FLOORPLAN_MODE must be utilization or fixed"
-    exit 1
-}
-
-if {![string is double -strict $::env(PLACE_DENSITY)]} {
-    puts stderr "ERROR: PLACE_DENSITY must be numeric"
-    exit 1
-}
-
-if {$::env(PLACE_DENSITY) <= 0 || $::env(PLACE_DENSITY) > 1} {
-    puts stderr "ERROR: PLACE_DENSITY must be > 0 and <= 1"
-    exit 1
-}
-
-if {$floorplan_mode eq "utilization"} {
-
-    foreach var {UTIL FLOORPLAN_UTIL CORE_AREA_SCALE} {
-        if {![info exists ::env($var)] ||
-            $::env($var) eq "" ||
-            ![string is double -strict $::env($var)]} {
-            puts stderr "ERROR: $var must be numeric in utilization mode"
-            exit 1
-        }
-    }
-
-    if {$::env(UTIL) <= 0 || $::env(UTIL) > 80} {
-        puts stderr "ERROR: UTIL must be > 0 and <= 80 percent"
-        exit 1
-    }
-
-    if {$::env(FLOORPLAN_UTIL) <= 0 || $::env(FLOORPLAN_UTIL) > 80} {
-        puts stderr "ERROR: FLOORPLAN_UTIL must be > 0 and <= 80 percent"
-        exit 1
-    }
-
-    if {$::env(CORE_AREA_SCALE) < 0.60 ||
-        $::env(CORE_AREA_SCALE) > 1.00} {
-        puts stderr "ERROR: CORE_AREA_SCALE must be between 0.60 and 1.00"
-        exit 1
-    }
-
-} else {
-
-    foreach var {
-        DIE_WIDTH DIE_HEIGHT
-        CORE_LL_X CORE_LL_Y
-        CORE_UR_X CORE_UR_Y
-    } {
-        if {![info exists ::env($var)] ||
-            $::env($var) eq "" ||
-            ![string is double -strict $::env($var)] ||
-            $::env($var) <= 0} {
-            puts stderr "ERROR: $var must be a positive number in fixed mode"
-            exit 1
-        }
-    }
-
-    if {$::env(CORE_LL_X) >= $::env(CORE_UR_X) ||
-        $::env(CORE_LL_Y) >= $::env(CORE_UR_Y) ||
-        $::env(CORE_LL_X) < 0 ||
-        $::env(CORE_LL_Y) < 0 ||
-        $::env(CORE_UR_X) > $::env(DIE_WIDTH) ||
-        $::env(CORE_UR_Y) > $::env(DIE_HEIGHT)} {
-        puts stderr "ERROR: Core coordinates must define a positive area inside the die"
-        exit 1
-    }
-}
-
-set enable_repair_timing 1
-
-if {[info exists ::env(ENABLE_REPAIR_TIMING)]} {
-    set enable_repair_timing $::env(ENABLE_REPAIR_TIMING)
-}
-
-if {$enable_repair_timing ni {0 1}} {
-    puts stderr "ERROR: ENABLE_REPAIR_TIMING must be 0 or 1"
-    exit 1
-}
-
-# Global-routing resource knobs.
-
-set route_min_layer [fir_env ROUTE_MIN_LAYER met1]
-set route_max_layer [fir_env ROUTE_MAX_LAYER met5]
-set grt_adj         [fir_env GRT_ADJ 0]
-
-if {$route_min_layer ni {met1 met2}} {
-    puts stderr "ERROR: ROUTE_MIN_LAYER must be met1 or met2"
-    exit 1
-}
-
-if {$route_max_layer ni {met3 met4 met5}} {
-    puts stderr "ERROR: ROUTE_MAX_LAYER must be met3, met4, or met5"
-    exit 1
-}
-
-if {![string is double -strict $grt_adj] || $grt_adj < 0 || $grt_adj >= 1} {
-    puts stderr "ERROR: GRT_ADJ must be a number with 0 <= GRT_ADJ < 1"
-    exit 1
-}
-
-set route_layers "$route_min_layer-$route_max_layer"
-
-# ------------------------------------------------------------
-# 2. Initialize run information
-# ------------------------------------------------------------
-
-file mkdir $::env(RUN_DIR)
-
-if {[info exists ::env(RUN_TAG)] && $::env(RUN_TAG) ne ""} {
-    set ::fir_run_id $::env(RUN_TAG)
-} else {
-    set ::fir_run_id [file tail $::env(RUN_DIR)]
-}
-
-set ::fir_last_completed_stage "initialization"
-set ::fir_status_csv "$::env(RUN_DIR)/fir_features_status.csv"
-set ::fir_diagnostics "$::env(RUN_DIR)/flow_diagnostics.log"
-
-# ------------------------------------------------------------
-# 3. Logging and status helper procedures
-# ------------------------------------------------------------
 
 proc fir_csv_escape {value} {
     set value [string map [list "\r" " " "\n" " "] $value]
@@ -199,9 +68,6 @@ proc fir_step {stage command_list} {
     return $result
 }
 
-# Pre-placement geometry measurements taken from the OpenDB block.
-# Both return microns / square microns.
-
 proc fir_netlist_area_um2 {} {
     set block [ord::get_db_block]
     set dbu [$block getDbUnitsPerMicron]
@@ -209,10 +75,16 @@ proc fir_netlist_area_um2 {} {
 
     foreach inst [$block getInsts] {
         set master [$inst getMaster]
-        set area [expr {$area + double([$master getWidth]) * double([$master getHeight])}]
+        set area [expr {
+            $area +
+            double([$master getWidth]) *
+            double([$master getHeight])
+        }]
     }
 
-    return [expr {$area / (double($dbu) * double($dbu))}]
+    return [expr {
+        $area / (double($dbu) * double($dbu))
+    }]
 }
 
 proc fir_core_area_um2 {} {
@@ -220,12 +92,141 @@ proc fir_core_area_um2 {} {
     set dbu [$block getDbUnitsPerMicron]
     set core [$block getCoreArea]
 
-    return [expr {double([$core dx]) * double([$core dy]) / (double($dbu) * double($dbu))}]
+    return [expr {
+        double([$core dx]) *
+        double([$core dy]) /
+        (double($dbu) * double($dbu))
+    }]
 }
 
 # ------------------------------------------------------------
-# 4. Reset run-specific status and diagnostic files
+# 1. Validate required environment variables
 # ------------------------------------------------------------
+
+foreach var {
+    TECH_LEF CELL_LEF LIBERTY NETLIST SDC RUN_DIR
+    PLACE_DENSITY FLOORPLAN_MODE
+} {
+    if {![info exists ::env($var)] || $::env($var) eq ""} {
+        puts stderr "ERROR: required environment variable $var is not set"
+        exit 1
+    }
+}
+
+set floorplan_mode $::env(FLOORPLAN_MODE)
+
+if {$floorplan_mode ni {utilization fixed}} {
+    puts stderr "ERROR: FLOORPLAN_MODE must be utilization or fixed"
+    exit 1
+}
+
+if {![string is double -strict $::env(PLACE_DENSITY)] ||
+    $::env(PLACE_DENSITY) <= 0 ||
+    $::env(PLACE_DENSITY) > 1} {
+    puts stderr "ERROR: PLACE_DENSITY must be > 0 and <= 1"
+    exit 1
+}
+
+if {$floorplan_mode eq "utilization"} {
+    foreach var {UTIL FLOORPLAN_UTIL CORE_AREA_SCALE} {
+        if {![info exists ::env($var)] ||
+            $::env($var) eq "" ||
+            ![string is double -strict $::env($var)]} {
+            puts stderr "ERROR: $var must be numeric in utilization mode"
+            exit 1
+        }
+    }
+
+    if {$::env(UTIL) <= 0 || $::env(UTIL) > 80} {
+        puts stderr "ERROR: UTIL must be > 0 and <= 80 percent"
+        exit 1
+    }
+
+    if {$::env(FLOORPLAN_UTIL) <= 0 ||
+        $::env(FLOORPLAN_UTIL) > 80} {
+        puts stderr "ERROR: FLOORPLAN_UTIL must be > 0 and <= 80 percent"
+        exit 1
+    }
+
+    if {$::env(CORE_AREA_SCALE) < 0.60 ||
+        $::env(CORE_AREA_SCALE) > 1.00} {
+        puts stderr "ERROR: CORE_AREA_SCALE must be between 0.60 and 1.00"
+        exit 1
+    }
+} else {
+    foreach var {
+        DIE_WIDTH DIE_HEIGHT
+        CORE_LL_X CORE_LL_Y
+        CORE_UR_X CORE_UR_Y
+    } {
+        if {![info exists ::env($var)] ||
+            $::env($var) eq "" ||
+            ![string is double -strict $::env($var)] ||
+            $::env($var) <= 0} {
+            puts stderr "ERROR: $var must be a positive number in fixed mode"
+            exit 1
+        }
+    }
+
+    if {$::env(CORE_LL_X) >= $::env(CORE_UR_X) ||
+        $::env(CORE_LL_Y) >= $::env(CORE_UR_Y) ||
+        $::env(CORE_LL_X) < 0 ||
+        $::env(CORE_LL_Y) < 0 ||
+        $::env(CORE_UR_X) > $::env(DIE_WIDTH) ||
+        $::env(CORE_UR_Y) > $::env(DIE_HEIGHT)} {
+        puts stderr "ERROR: Core coordinates must define a positive area inside the die"
+        exit 1
+    }
+}
+
+set enable_repair_timing [fir_env ENABLE_REPAIR_TIMING 1]
+
+if {$enable_repair_timing ni {0 1}} {
+    puts stderr "ERROR: ENABLE_REPAIR_TIMING must be 0 or 1"
+    exit 1
+}
+
+# ------------------------------------------------------------
+# 2. Validate routing settings
+# ------------------------------------------------------------
+
+set route_min_layer [fir_env ROUTE_MIN_LAYER met1]
+set route_max_layer [fir_env ROUTE_MAX_LAYER met5]
+set grt_adj [fir_env GRT_ADJ 0]
+
+if {$route_min_layer ni {met1 met2}} {
+    puts stderr "ERROR: ROUTE_MIN_LAYER must be met1 or met2"
+    exit 1
+}
+
+if {$route_max_layer ni {met3 met4 met5}} {
+    puts stderr "ERROR: ROUTE_MAX_LAYER must be met3, met4, or met5"
+    exit 1
+}
+
+if {![string is double -strict $grt_adj] ||
+    $grt_adj < 0 || $grt_adj >= 1} {
+    puts stderr "ERROR: GRT_ADJ must satisfy 0 <= GRT_ADJ < 1"
+    exit 1
+}
+
+set route_layers "$route_min_layer-$route_max_layer"
+
+# ------------------------------------------------------------
+# 3. Initialize run information and diagnostics
+# ------------------------------------------------------------
+
+file mkdir $::env(RUN_DIR)
+
+if {[info exists ::env(RUN_TAG)] && $::env(RUN_TAG) ne ""} {
+    set ::fir_run_id $::env(RUN_TAG)
+} else {
+    set ::fir_run_id [file tail $::env(RUN_DIR)]
+}
+
+set ::fir_last_completed_stage "initialization"
+set ::fir_status_csv "$::env(RUN_DIR)/fir_features_status.csv"
+set ::fir_diagnostics "$::env(RUN_DIR)/flow_diagnostics.log"
 
 set fd [open $::fir_status_csv w]
 puts $fd "\"run_id\",\"status\",\"last_completed_stage\",\"unix_timestamp\""
@@ -237,12 +238,30 @@ close $fd
 
 fir_status "STARTED" "initialization"
 
+# ------------------------------------------------------------
+# 4. Record requested run conditions
+# ------------------------------------------------------------
+
+set requested_density [expr {double($::env(PLACE_DENSITY))}]
+
+set ai_mode [fir_env AI_MODE 0]
+if {$ai_mode ni {0 1}} {
+    error "AI_MODE must be 0 or 1"
+}
+
 fir_log "RUN_ID: $::fir_run_id"
 fir_log "FLOORPLAN_MODE: $floorplan_mode"
 fir_log "ENABLE_REPAIR_TIMING: $enable_repair_timing"
-fir_log "PLACEMENT_DENSITY_REQUESTED: $::env(PLACE_DENSITY)"
+fir_log "PLACEMENT_DENSITY_REQUESTED: [format %.4f $requested_density]"
+fir_log "PLACEMENT_DENSITY_USED: unknown"
 fir_log "ROUTE_LAYERS: $route_layers"
 fir_log "GRT_LAYER_ADJUSTMENT: $grt_adj"
+fir_log "AI_MODE: $ai_mode"
+fir_log "AI_REQUESTED: [expr {$ai_mode == 1 ? "true" : "false"}]"
+fir_log "AI_ADVICE_FOUND: unknown"
+fir_log "AI_ADVICE_APPLIED: false"
+fir_log "AI_APPLIED: false"
+fir_log "AI_PLACEMENT_STATUS: NOT_STARTED"
 
 if {$floorplan_mode eq "utilization"} {
     fir_log "REQUESTED_UTILIZATION: $::env(UTIL)"
@@ -257,10 +276,6 @@ if {$floorplan_mode eq "utilization"} {
     fir_log "CORE_LL_Y_UM: $::env(CORE_LL_Y)"
     fir_log "CORE_UR_X_UM: $::env(CORE_UR_X)"
     fir_log "CORE_UR_Y_UM: $::env(CORE_UR_Y)"
-
-    if {[info exists ::env(CORE_AREA_UM2)]} {
-        fir_log "CORE_AREA_UM2_REQUESTED: $::env(CORE_AREA_UM2)"
-    }
 }
 
 fir_log "ML_INPUT_POLICY: synthesized-netlist features are circuit predictors; physical metrics are targets"
@@ -277,19 +292,11 @@ fir_step "link_design" [list link_design fir_filter]
 fir_step "read_sdc" [list read_sdc $::env(SDC)]
 
 # ------------------------------------------------------------
-# 6. Floorplan initialization
+# 6. Initialize floorplan
 # ------------------------------------------------------------
 
 if {$floorplan_mode eq "fixed"} {
-
-    # Explicit die and core rectangles.
-    # Coordinates are in microns.
-
-    set die_area [list \
-        0 0 \
-        $::env(DIE_WIDTH) \
-        $::env(DIE_HEIGHT)]
-
+    set die_area [list 0 0 $::env(DIE_WIDTH) $::env(DIE_HEIGHT)]
     set core_area [list \
         $::env(CORE_LL_X) \
         $::env(CORE_LL_Y) \
@@ -304,11 +311,7 @@ if {$floorplan_mode eq "fixed"} {
         -die_area $die_area \
         -core_area $core_area \
         -site unithd]
-
 } else {
-
-    # Utilization-based floorplan.
-
     fir_log "INITIALIZING_UTILIZATION_FLOORPLAN"
     fir_log "FLOORPLAN_UTIL: $::env(FLOORPLAN_UTIL)"
 
@@ -323,7 +326,7 @@ fir_step "make_tracks" [list make_tracks]
 fir_step "set_wire_rc" [list set_wire_rc -layer met2]
 
 # ------------------------------------------------------------
-# 6b. Measure the floorplan that OpenROAD actually created
+# 7. Measure pre-placement geometry
 # ------------------------------------------------------------
 
 set netlist_area_um2 ""
@@ -335,7 +338,9 @@ if {[catch {
     set core_area_actual_um2 [fir_core_area_um2]
 
     if {$core_area_actual_um2 > 0} {
-        set core_util_fraction [expr {$netlist_area_um2 / $core_area_actual_um2}]
+        set core_util_fraction [expr {
+            $netlist_area_um2 / $core_area_actual_um2
+        }]
     }
 } measure_msg]} {
     fir_log "WARNING: floorplan measurement unavailable: $measure_msg"
@@ -354,121 +359,210 @@ if {$core_util_fraction ne "" && $core_util_fraction >= 0.97} {
     error "core utilization too high"
 }
 
-# Global placement cannot meet a target density below the core
-# utilization. Enforce a small safety margin when a recommendation is used.
-# Baseline mode retains the original PLACE_DENSITY behaviour.
+# ------------------------------------------------------------
+# 8. Determine placement density
+# ------------------------------------------------------------
 
-set place_density $::env(PLACE_DENSITY)
+# Start with the density requested by the shell script.
+# Fixed-floorplan mode may require a minimum density above
+# measured core utilization.
+
+set place_density $requested_density
 
 if {$floorplan_mode eq "fixed" && $core_util_fraction ne ""} {
     set min_density [expr {min(1.0, $core_util_fraction + 0.05)}]
 
     if {$place_density < $min_density} {
-        fir_log "PLACEMENT_DENSITY_ADJUSTED: requested [format %.4f $place_density] raised to [format %.4f $min_density] (core utilization is [format %.2f [expr {100.0 * $core_util_fraction}]]%)"
+        fir_log "PLACEMENT_DENSITY_ADJUSTED: requested [format %.4f $place_density] raised to [format %.4f $min_density]"
         set place_density $min_density
     }
 }
 
+set baseline_density $place_density
+
 fir_log "PLACEMENT_DENSITY_INITIAL: [format %.4f $place_density]"
 
-# Optional joint congestion + timing advisor.
-# AI_MODE=0 is the untouched baseline. AI_MODE=1 requires a matching
-# schema-v3 advice file and fails closed if the file/configuration is wrong.
-set ai_mode [fir_env AI_MODE 0]
-if {$ai_mode ni {0 1}} {
-    error "AI_MODE must be 0 or 1"
-}
+# ------------------------------------------------------------
+# 9. Initialize AI advisor state
+# ------------------------------------------------------------
+
 set ai_gp_args {}
 set ai_advice_loaded 0
-set ai_placement_status "BASELINE"
+set ai_advice_found "unknown"
 set ai_density_applied 0
 set ai_recommended_density ""
+set ai_advice_applied 0
+set ai_placement_status "BASELINE"
+
+# ------------------------------------------------------------
+# 10. Load and execute AI advisor when requested
+# ------------------------------------------------------------
 
 if {$ai_mode == 1} {
+
     if {$floorplan_mode ne "utilization"} {
-        error "AI_MODE=1 currently requires FLOORPLAN_MODE=utilization; fixed-floorplan advice is not supported"
+        error "AI_MODE=1 currently requires FLOORPLAN_MODE=utilization"
     }
-    # Current schema-v3 advice is keyed by requested UTIL, not by a scaled
-    # effective floorplan utilization. Do not run it against a different core.
+
     if {![info exists ::env(CORE_AREA_SCALE)] ||
         abs(double($::env(CORE_AREA_SCALE)) - 1.0) > 1.0e-9} {
         error "AI_MODE=1 requires CORE_AREA_SCALE=1.0 with the current schema-v3 advice package"
     }
+
     if {abs(double($::env(FLOORPLAN_UTIL)) - double($::env(UTIL))) > 1.0e-9} {
         error "AI_MODE=1 requires FLOORPLAN_UTIL to equal requested UTIL"
     }
-    if {![info exists ::env(AI_ADVISOR_TCL)] || $::env(AI_ADVISOR_TCL) eq ""} {
-        error "AI_MODE=1 requires AI_ADVISOR_TCL"
+
+    if {![info exists ::env(AI_ADVISOR_TCL)] ||
+        $::env(AI_ADVISOR_TCL) eq "" ||
+        ![file readable $::env(AI_ADVISOR_TCL)]} {
+        error "AI_MODE=1 requires a readable AI_ADVISOR_TCL"
     }
-    if {![file readable $::env(AI_ADVISOR_TCL)]} {
-        error "AI advisor Tcl is not readable: $::env(AI_ADVISOR_TCL)"
-    }
+
     if {![info exists ::env(AI_ADVICE_TCL)] &&
-        (![info exists ::env(AI_ADVICE_DIR)] || $::env(AI_ADVICE_DIR) eq "")} {
+        (![info exists ::env(AI_ADVICE_DIR)] ||
+         $::env(AI_ADVICE_DIR) eq "")} {
         error "AI_MODE=1 requires AI_ADVICE_DIR or AI_ADVICE_TCL"
     }
+
+    fir_log "AI_ADVISOR_SOURCE_STARTED"
+    fir_log "AI_ADVISOR_TCL: $::env(AI_ADVISOR_TCL)"
 
     if {[catch {
         source $::env(AI_ADVISOR_TCL)
         set ai_advice [fir_ai_advise_auto]
         set ai_gp_args [fir_ai_global_placement_args $ai_advice]
     } ai_error]} {
+        fir_log "AI_ADVISOR_EXECUTION_STATUS: failed"
+        fir_log "AI_ADVICE_FOUND: unknown"
         fir_log "ERROR: Joint AI advisor failed: $ai_error"
         fir_status "FAILED" $::fir_last_completed_stage
         error "joint AI advisor failed: $ai_error"
     }
+
     set ai_advice_loaded 1
-    fir_log "AI_MODE: enabled"
-    fir_log "AI_ADVICE_FILE: [expr {[info exists ::env(AI_ADVICE_TCL)] && $::env(AI_ADVICE_TCL) ne "" ? $::env(AI_ADVICE_TCL) : "selected from AI_ADVICE_DIR"}]"
-    foreach key {design utilization clock_period_ns derate predicted_usage_percent predicted_busiest_layer_usage_percent predicted_resource_tracks predicted_demand_tracks predicted_wns_ns predicted_tns_ns predicted_critical_path_delay_ns recommended_utilization recommended_place_density joint_score timing_feasible min_wns_ns min_tns_ns congestion_verdict verdict level timing_driven routability_driven} {
+
+    # A non-empty returned advice dictionary means the advisor
+    # returned a usable result. This does not by itself mean that
+    # the recommendation has been applied to placement.
+    if {[catch {dict size $ai_advice} advice_size]} {
+        set ai_advice_found "unknown"
+    } elseif {$advice_size > 0} {
+        set ai_advice_found "true"
+    } else {
+        set ai_advice_found "false"
+    }
+
+    fir_log "AI_ADVISOR_EXECUTION_STATUS: completed"
+    fir_log "AI_ADVISOR_LOADED: true"
+    fir_log "AI_ADVICE_FOUND: $ai_advice_found"
+
+    if {[info exists ::env(AI_ADVICE_TCL)] &&
+        $::env(AI_ADVICE_TCL) ne ""} {
+        fir_log "AI_ADVICE_FILE: $::env(AI_ADVICE_TCL)"
+    } else {
+        fir_log "AI_ADVICE_FILE: selected_from_AI_ADVICE_DIR"
+    }
+
+    foreach key {
+        design utilization clock_period_ns derate
+        predicted_usage_percent
+        predicted_busiest_layer_usage_percent
+        predicted_resource_tracks
+        predicted_demand_tracks
+        predicted_wns_ns predicted_tns_ns
+        predicted_critical_path_delay_ns
+        recommended_utilization
+        recommended_place_density
+        joint_score timing_feasible
+        min_wns_ns min_tns_ns
+        congestion_verdict verdict level
+        timing_driven routability_driven
+    } {
         if {[dict exists $ai_advice $key]} {
             fir_log "AI_${key}: [dict get $ai_advice $key]"
         }
     }
+
     fir_log "AI_GLOBAL_PLACEMENT_ARGS: $ai_gp_args"
 
-    # Apply the advisor's recommended placement density only in AI mode.
-    # Floorplan utilization remains unchanged because it determines the core
-    # geometry and the current advice package is keyed to the requested UTIL.
+    # Apply recommended density only when a valid value is returned.
     if {[dict exists $ai_advice recommended_place_density] &&
         [dict get $ai_advice recommended_place_density] ne ""} {
+
         set candidate_density [dict get $ai_advice recommended_place_density]
+
         if {![string is double -strict $candidate_density] ||
-            $candidate_density <= 0 || $candidate_density > 1} {
+            $candidate_density <= 0 ||
+            $candidate_density > 1} {
             error "AI recommended_place_density must satisfy 0 < value <= 1"
         }
 
-        set ai_recommended_density $candidate_density
-        set place_density [expr {double($candidate_density)}]
+        set ai_recommended_density [expr {double($candidate_density)}]
+        set place_density $ai_recommended_density
 
-        # Avoid asking the placer for a density below measured core utilization.
         if {$core_util_fraction ne ""} {
-            set min_ai_density [expr {min(1.0, $core_util_fraction + 0.05)}]
+            set min_ai_density [expr {
+                min(1.0, $core_util_fraction + 0.05)
+            }]
+
             if {$place_density < $min_ai_density} {
-                fir_log "AI_DENSITY_ADJUSTED: recommendation [format %.4f $place_density] raised to [format %.4f $min_ai_density] to stay above measured core utilization"
+                fir_log "AI_DENSITY_ADJUSTED: recommendation [format %.4f $place_density] raised to [format %.4f $min_ai_density]"
                 set place_density $min_ai_density
             }
         }
+
         set ai_density_applied 1
+
         fir_log "AI_RECOMMENDED_PLACE_DENSITY: [format %.4f $ai_recommended_density]"
         fir_log "AI_PLACE_DENSITY_APPLIED: true"
     } else {
-        fir_log "AI_PLACE_DENSITY_APPLIED: false (no usable density recommendation)"
+        fir_log "AI_RECOMMENDED_PLACE_DENSITY: unavailable"
+        fir_log "AI_PLACE_DENSITY_APPLIED: false"
     }
 
     if {[dict exists $ai_advice recommended_utilization] &&
         [dict get $ai_advice recommended_utilization] ne ""} {
         fir_log "AI_RECOMMENDED_UTILIZATION_ADVISORY_ONLY: [dict get $ai_advice recommended_utilization]"
     }
-    fir_log "AI_NOTE: recommended placement density is applied when present; recommended utilization remains advisory-only because it changes floorplan geometry"
+
+    fir_log "AI_NOTE: recommended placement density is applied when present; recommended utilization remains advisory-only"
+
 } else {
-    fir_log "AI_MODE: disabled (baseline placement)"
+    fir_log "AI_ADVISOR_EXECUTION_STATUS: not_requested"
+    fir_log "AI_ADVISOR_LOADED: false"
+    fir_log "AI_ADVICE_FOUND: false"
+    fir_log "AI_NOTE: baseline run; advisor was not sourced"
 }
 
+# ------------------------------------------------------------
+# 11. Finalize the density and AI command before placement
+# ------------------------------------------------------------
+
+if {$place_density <= 0 || $place_density > 1} {
+    error "Final placement density is outside the valid range"
+}
+
+set gp_args [list -density $place_density]
+
+if {$ai_mode == 1} {
+    lappend gp_args {*}$ai_gp_args
+
+    if {[llength $ai_gp_args] == 0 && !$ai_density_applied} {
+        set ai_placement_status "AI_NOOP"
+    } else {
+        set ai_placement_status "AI_PENDING"
+    }
+}
+
+# This is the actual density that will be passed to global_placement.
+# Keep this exact diagnostic key synchronized with run_fir_flow.sh.
 fir_log "PLACEMENT_DENSITY_USED: [format %.4f $place_density]"
+fir_log "GLOBAL_PLACEMENT_DENSITY_ARGUMENT: [format %.4f $place_density]"
+fir_log "GLOBAL_PLACEMENT_COMMAND: global_placement $gp_args"
 
 # ------------------------------------------------------------
-# 7. Top-level I/O pin placement
+# 12. Place I/O pins
 # ------------------------------------------------------------
 
 fir_step "place_io_pins" [list place_pins \
@@ -476,39 +570,45 @@ fir_step "place_io_pins" [list place_pins \
     -ver_layers met2]
 
 # ------------------------------------------------------------
-# 8. Global placement
+# 13. Global placement
 # ------------------------------------------------------------
 
-set gp_args [list -density $place_density]
 if {$ai_mode == 1} {
-    lappend gp_args {*}$ai_gp_args
-
-    if {[llength $ai_gp_args] == 0 && !$ai_density_applied} {
-        set ai_placement_status "AI_NOOP"
-    } else {
-        set ai_placement_status "AI_APPLIED"
-    }
+    fir_log "AI_PLACEMENT_STATUS: $ai_placement_status"
+} else {
+    fir_log "AI_PLACEMENT_STATUS: BASELINE"
 }
 
-# Do not silently retry a failed AI placement without its flags. That would
-# turn a failed AI experiment into an apparently successful baseline run.
-# A valid no-op is different: the advisor deliberately returned no flags.
-fir_log "GLOBAL_PLACEMENT_COMMAND: global_placement $gp_args"
-fir_log "AI_PLACEMENT_STATUS: $ai_placement_status"
-fir_log "PLACEMENT_DENSITY_USED: [format %.4f $place_density]"
+# No fallback to baseline is allowed if AI placement fails.
 fir_step "global_placement" [list global_placement {*}$gp_args]
 
+# Only report AI as applied after the configured placement command
+# has completed successfully.
 if {$ai_mode == 1} {
-    fir_log "AI_PLACEMENT_APPLIED: [expr {$ai_placement_status eq "AI_APPLIED" ? "true" : "false"}]"
-    fir_log "AI_PLACEMENT_NOOP: [expr {$ai_placement_status eq "AI_NOOP" ? "true" : "false"}]"
-    fir_log "AI_PLACEMENT_FALLBACK: false"
+    if {$ai_placement_status eq "AI_PENDING"} {
+        set ai_placement_status "AI_APPLIED"
+        set ai_advice_applied 1
+    } else {
+        set ai_placement_status "AI_NOOP"
+        set ai_advice_applied 0
+    }
+} else {
+    set ai_placement_status "BASELINE"
+    set ai_advice_applied 0
 }
 
+set ai_applied $ai_advice_applied
+
+fir_log "AI_PLACEMENT_STATUS: $ai_placement_status"
+fir_log "AI_ADVICE_APPLIED: [expr {$ai_advice_applied ? "true" : "false"}]"
+fir_log "AI_APPLIED: [expr {$ai_applied ? "true" : "false"}]"
+fir_log "AI_PLACEMENT_NOOP: [expr {$ai_placement_status eq "AI_NOOP" ? "true" : "false"}]"
+fir_log "AI_PLACEMENT_FALLBACK: false"
+
 # ------------------------------------------------------------
-# 9. Design repair
+# 14. Design repair
 # ------------------------------------------------------------
 
-# Placement-based parasitics are needed for meaningful repair decisions.
 if {[catch {estimate_parasitics -placement} result]} {
     fir_log "WARNING: estimate_parasitics -placement failed: $result"
 } else {
@@ -522,13 +622,13 @@ if {[catch {repair_design} result]} {
 }
 
 # ------------------------------------------------------------
-# 10. Detailed placement
+# 15. Detailed placement
 # ------------------------------------------------------------
 
 fir_step "detailed_placement" [list detailed_placement]
 
 # ------------------------------------------------------------
-# 11. Optional timing repair
+# 16. Optional timing repair
 # ------------------------------------------------------------
 
 if {$enable_repair_timing == 1} {
@@ -541,14 +641,13 @@ if {$enable_repair_timing == 1} {
     } else {
         fir_log "OPTIONAL_STEP_COMPLETED: repair_timing"
     }
-
 } else {
     fir_log "REPAIR_TIMING_ENABLED: false"
     fir_log "OPTIONAL_STEP_SKIPPED: repair_timing"
 }
 
 # ------------------------------------------------------------
-# 12. Initial and final global-routing congestion measurements
+# 17. Congestion diagnostic paths
 # ------------------------------------------------------------
 
 set pre_grt_odb "$::env(RUN_DIR)/pre_grt.odb"
@@ -576,9 +675,9 @@ set congestion_status_report \
 
 fir_step "write_pre_grt_odb" [list write_db $pre_grt_odb]
 
-# Run initial diagnostic routing in a fresh OpenROAD process.
-# It uses the same routing layers and capacity derating as the main run,
-# but performs no rip-up/reroute (-congestion_iterations 0).
+# ------------------------------------------------------------
+# 18. Initial congestion diagnostic in a fresh process
+# ------------------------------------------------------------
 
 set diagnostic_fd [open $initial_congestion_script w]
 
@@ -624,12 +723,9 @@ set diagnostic_command \
 if {[catch {
     exec {*}$diagnostic_command > $initial_congestion_log 2>@1
 } diagnostic_result]} {
-
     fir_log "WARNING: Initial congestion diagnostic process failed: $diagnostic_result"
     fir_log "INITIAL_CONGESTION_DIAGNOSTIC_LOG: $initial_congestion_log"
-
 } else {
-
     fir_log "INITIAL_GLOBAL_ROUTE_DIAGNOSTIC_COMPLETED"
     fir_log "INITIAL_CONGESTION_DIAGNOSTIC_LOG: $initial_congestion_log"
 
@@ -641,7 +737,6 @@ if {[catch {
         if {[regexp -nocase \
             {INITIAL_GLOBAL_ROUTE_HAS_CONGESTION:\s*(true|false)} \
             $diagnostic_text -> initial_flag_text]} {
-
             set initial_congestion_status \
                 [string tolower $initial_flag_text]
         }
@@ -656,7 +751,9 @@ if {[file exists $initial_congestion_summary]} {
     fir_log "WARNING: Initial numeric congestion summary was not generated"
 }
 
-# Main production global routing.
+# ------------------------------------------------------------
+# 19. Production global routing
+# ------------------------------------------------------------
 
 fir_step "set_routing_layers" [list set_routing_layers \
     -signal $route_layers \
@@ -678,56 +775,45 @@ fir_step "global_routing" [list global_route \
 set final_congestion_status "unavailable"
 
 if {[catch {has_congestion} final_flag]} {
-
     fir_log "FINAL_GLOBAL_ROUTE_HAS_CONGESTION: unavailable"
     fir_log "WARNING: Final has_congestion query failed: $final_flag"
-
 } else {
-
-    set final_congestion_status \
-        [expr {$final_flag ? "true" : "false"}]
-
+    set final_congestion_status [expr {$final_flag ? "true" : "false"}]
     fir_log "FINAL_GLOBAL_ROUTE_HAS_CONGESTION: $final_congestion_status"
 }
 
 if {[catch {
     tee -file $final_congestion_summary { report_congestion }
 } result]} {
-
     fir_log "WARNING: Final numeric congestion summary unavailable: $result"
-
 } else {
-
     fir_log "FINAL_CONGESTION_SUMMARY: $final_congestion_summary"
 }
 
 set fd [open $congestion_status_report w]
-
 puts $fd "INITIAL_GLOBAL_ROUTE_HAS_CONGESTION: $initial_congestion_status"
 puts $fd "GLOBAL_ROUTE_HAS_CONGESTION: $final_congestion_status"
 puts $fd "FINAL_GLOBAL_ROUTE_HAS_CONGESTION: $final_congestion_status"
 puts $fd "INITIAL_CONGESTION_SUMMARY: $initial_congestion_summary"
 puts $fd "FINAL_CONGESTION_SUMMARY: $final_congestion_summary"
 puts $fd "INITIAL_CONGESTION_DIAGNOSTIC_LOG: $initial_congestion_log"
-
 close $fd
 
-# Global-route wirelength report.
+# ------------------------------------------------------------
+# 20. Global-route wirelength report
+# ------------------------------------------------------------
 
 if {[catch {
     report_wire_length -net * -global_route \
         -file "$::env(RUN_DIR)/wirelength_global.rpt"
 } result]} {
-
     fir_log "WARNING: global-route wirelength report unavailable: $result"
-
 } else {
-
     fir_log "GLOBAL_ROUTE_WIRELENGTH_REPORT: $::env(RUN_DIR)/wirelength_global.rpt"
 }
 
 # ------------------------------------------------------------
-# 13. Global-route parasitic estimation and timing reports
+# 21. Global-route parasitics and timing reports
 # ------------------------------------------------------------
 
 fir_step "estimate_global_route_parasitics" \
@@ -749,7 +835,7 @@ catch {
 }
 
 # ------------------------------------------------------------
-# 14. Save pre-detailed-routing checkpoints
+# 22. Save pre-detailed-routing checkpoints
 # ------------------------------------------------------------
 
 fir_step "write_pre_drt_odb" \
@@ -761,15 +847,12 @@ fir_step "write_pre_drt_def" \
 fir_log "PRE_DRT_CHECKPOINTS_SAVED"
 
 # ------------------------------------------------------------
-# 15. Detailed routing
+# 23. Detailed routing
 # ------------------------------------------------------------
 
 set detailed_route_drc_report \
     "$::env(RUN_DIR)/detailed_route_drc.rpt"
 
-# The routing layer range is already set by set_routing_layers (section 12),
-# which detailed_route also uses. The -bottom_routing_layer and
-# -top_routing_layer options are deprecated (DRT-0509), so they are not passed.
 fir_step "detailed_routing" [list detailed_route \
     -output_drc $detailed_route_drc_report]
 
@@ -777,7 +860,7 @@ puts "SUCCESS: Detailed routing"
 fir_log "SUCCESS: Detailed routing"
 
 # ------------------------------------------------------------
-# 16. Save final routed artifacts
+# 24. Save final routed artifacts
 # ------------------------------------------------------------
 
 fir_step "write_final_def" \
@@ -790,23 +873,19 @@ if {[catch {
     report_wire_length -net * -detailed_route \
         -file "$::env(RUN_DIR)/wirelength_detailed.rpt"
 } result]} {
-
     fir_log "WARNING: detailed-route wirelength report unavailable: $result"
-
 } else {
-
     fir_log "DETAILED_ROUTE_WIRELENGTH_REPORT: $::env(RUN_DIR)/wirelength_detailed.rpt"
 }
 
 # ------------------------------------------------------------
-# 17. Final timing and area reports
+# 25. Final timing and area reports
 # ------------------------------------------------------------
 
 if {[catch {
     report_checks -path_delay max -format full_clock_expanded \
         > "$::env(RUN_DIR)/timing_setup.rpt"
 } result]} {
-
     fir_log "WARNING: setup timing report unavailable: $result"
 }
 
@@ -814,7 +893,6 @@ if {[catch {
     report_checks -path_delay min -format full_clock_expanded \
         > "$::env(RUN_DIR)/timing_hold.rpt"
 } result]} {
-
     fir_log "WARNING: hold timing report unavailable: $result"
 }
 
@@ -822,7 +900,6 @@ if {[catch {
     report_worst_slack -max \
         > "$::env(RUN_DIR)/wns_setup.rpt"
 } result]} {
-
     fir_log "WARNING: setup WNS report unavailable: $result"
 }
 
@@ -830,31 +907,27 @@ if {[catch {
     report_worst_slack -min \
         > "$::env(RUN_DIR)/wns_hold.rpt"
 } result]} {
-
     fir_log "WARNING: hold WNS report unavailable: $result"
 }
 
 if {[catch {
     report_tns > "$::env(RUN_DIR)/tns_setup.rpt"
 } result]} {
-
     fir_log "WARNING: TNS report unavailable: $result"
 }
 
 if {[catch {
     report_design_area > "$::env(RUN_DIR)/design_area.rpt"
 } result]} {
-
     fir_log "WARNING: design-area report unavailable: $result"
 }
 
 # ------------------------------------------------------------
-# 18. Validate final routed artifacts
+# 26. Validate final routed artifacts
 # ------------------------------------------------------------
 
 if {![file exists "$::env(RUN_DIR)/final.def"] ||
     [file size "$::env(RUN_DIR)/final.def"] == 0} {
-
     fir_log "ERROR: final.def is missing or empty"
     fir_status "FAILED" $::fir_last_completed_stage
     error "final.def is missing or empty"
@@ -862,14 +935,13 @@ if {![file exists "$::env(RUN_DIR)/final.def"] ||
 
 if {![file exists "$::env(RUN_DIR)/final.odb"] ||
     [file size "$::env(RUN_DIR)/final.odb"] == 0} {
-
     fir_log "ERROR: final.odb is missing or empty"
     fir_status "FAILED" $::fir_last_completed_stage
     error "final.odb is missing or empty"
 }
 
 # ------------------------------------------------------------
-# 19. Mark flow as completed
+# 27. Mark flow as completed
 # ------------------------------------------------------------
 
 set ::fir_last_completed_stage "flow_completed"
