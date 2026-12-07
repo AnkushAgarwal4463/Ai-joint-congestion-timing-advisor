@@ -1,16 +1,17 @@
 
 #!/usr/bin/env python3
-"""Combine actual FIR artifacts into an audit CSV; never invent matrix rows.
+"""
+Combine FIR artifacts into an audit CSV and baseline-versus-AI report.
 
-Discovers primary runs from run_conditions.csv and merges available
-pre-placement, configuration and physical-target fields.
-
-Comparison copies are excluded from primary-run discovery to prevent
-baseline copies from being counted as duplicate experiments.
-
-Missing measurements remain blank. The 576-run sweep is defined by
-the workflow; this script reports only runs represented by downloaded
-artifacts, so missing/failed configurations are not fabricated as rows.
+- Discovers actual runs from run_conditions.csv.
+- Excludes comparison/ copies from primary-run discovery.
+- Preserves timing-repair identity (_tr0 / _tr1).
+- Reads configuration.json, fir_features.csv,
+  preplacement_features.csv, physical_targets.csv and status JSON.
+- Keeps missing measurements blank.
+- Pairs baseline and AI runs only when configurations match.
+- Marks density mismatches and incomplete comparisons invalid.
+- Never fabricates missing runs or metric values.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ import json
 import re
 import sys
 from pathlib import Path
+from typing import Any
 
 
 CORE = [
@@ -41,26 +43,92 @@ CORE = [
     "clock_period",
     "clock_period_ns",
     "frequency_mhz",
+    "ai_mode",
+    "timing_repair",
+    "requested_place_density",
+    "actual_place_density",
+    "recommended_place_density",
+    "ai_advice_match",
+    "ai_advice_applied",
+    "ai_placement_status",
+    "run_directory",
+    "physical_targets_status",
 ]
 
 
-def rows(path: Path) -> list[dict[str, str]]:
+METRIC_ALIASES = {
+    "wirelength": [
+        "wirelength",
+        "total_wirelength",
+        "global_route_wirelength",
+        "routed_wirelength",
+        "estimated_wirelength",
+    ],
+    "wns": [
+        "wns",
+        "setup_wns",
+        "setup_slack",
+        "worst_negative_slack",
+    ],
+    "tns": [
+        "tns",
+        "setup_tns",
+        "total_negative_slack",
+    ],
+    "hold_wns": [
+        "hold_wns",
+        "hold_slack",
+        "worst_hold_slack",
+    ],
+    "congestion": [
+        "congestion",
+        "congestion_percent",
+        "total_congestion",
+        "congestion_usage_percent",
+        "global_route_congestion",
+    ],
+    "drc_violations": [
+        "drc_violations",
+        "drc_count",
+        "violation_count",
+        "total_violations",
+    ],
+    "overflow": [
+        "overflow",
+        "global_route_overflow",
+        "total_overflow",
+    ],
+}
+
+
+MATCH_FIELDS = [
+    "taps",
+    "data_width",
+    "coeff_width",
+    "acc_width",
+    "utilization",
+    "clock_period_ns",
+    "timing_repair",
+]
+
+
+def read_csv_rows(path: Path) -> list[dict[str, str]]:
     try:
-        with Path(path).open(
+        with path.open(
             newline="",
             encoding="utf-8-sig",
-        ) as f:
-            return list(csv.DictReader(f))
+        ) as file:
+            return list(csv.DictReader(file))
     except (OSError, csv.Error, UnicodeError):
         return []
 
 
-def one(path: Path) -> dict[str, str]:
-    result = rows(path)
+def read_one_csv(path: Path) -> dict[str, str]:
+    result = read_csv_rows(path)
     return result[0] if result else {}
 
 
-def read_json(path: Path):
+def read_json(path: Path) -> dict[str, Any] | None:
     try:
         value = json.loads(path.read_text(encoding="utf-8"))
         return value if isinstance(value, dict) else None
@@ -68,19 +136,70 @@ def read_json(path: Path):
         return None
 
 
-def norm(value) -> str:
-    return re.sub(r"_tr[01]$", "", str(value or "").strip())
+def norm_run_id(value: Any) -> str:
+    """
+    Normalize whitespace only.
+
+    Do not strip _tr0 / _tr1:
+    timing-repair variants are different experiments.
+    """
+    return str(value or "").strip()
 
 
-def num(value):
+def key_name(value: Any) -> str:
+    return re.sub(
+        r"[^a-z0-9]+",
+        "_",
+        str(value or "").strip().lower(),
+    ).strip("_")
+
+
+def num(value: Any) -> float | None:
+    if value is None:
+        return None
+
     try:
-        return float(value) if str(value).strip() else None
+        text = str(value).strip()
+
+        if not text:
+            return None
+
+        result = float(text)
+
+        if result != result:
+            return None
+
+        return result
     except (TypeError, ValueError):
         return None
 
 
+def first_value(*values: Any) -> Any:
+    for value in values:
+        if value is not None and str(value).strip() != "":
+            return value
+    return ""
+
+
+def lookup(mapping: dict, *names: str) -> Any:
+    """
+    Case-insensitive lookup supporting common naming variants.
+    """
+    normalized = {
+        key_name(key): value
+        for key, value in mapping.items()
+    }
+
+    for name in names:
+        candidate = normalized.get(key_name(name))
+
+        if candidate is not None and str(candidate).strip() != "":
+            return candidate
+
+    return ""
+
+
 def is_comparison_path(path: Path, root: Path) -> bool:
-    """Return True if any path component below root is 'comparison'."""
     try:
         relative = path.relative_to(root)
     except ValueError:
@@ -90,6 +209,815 @@ def is_comparison_path(path: Path, root: Path) -> bool:
         part.casefold() == "comparison"
         for part in relative.parts
     )
+
+
+def normalize_ai_mode(value: Any) -> str:
+    if isinstance(value, bool):
+        return "ai" if value else "baseline"
+
+    text = str(value or "").strip().lower()
+
+    if text in {"1", "true", "yes", "ai", "enabled", "on"}:
+        return "ai"
+
+    if text in {"0", "false", "no", "baseline", "disabled", "off"}:
+        return "baseline"
+
+    return ""
+
+
+def normalize_bool(value: Any) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+
+    text = str(value or "").strip().lower()
+
+    if text in {"1", "true", "yes", "on", "enabled"}:
+        return "true"
+
+    if text in {"0", "false", "no", "off", "disabled"}:
+        return "false"
+
+    return ""
+
+
+def get_configuration(directory: Path) -> dict[str, Any]:
+    """
+    Read configuration metadata.
+
+    Supports configuration.json and configuration.csv.
+    """
+    value = read_json(directory / "configuration.json")
+
+    if value:
+        return value
+
+    return read_one_csv(directory / "configuration.csv")
+
+
+def metric_value(
+    mappings: list[dict],
+    aliases: list[str],
+) -> Any:
+    for mapping in mappings:
+        value = lookup(mapping, *aliases)
+
+        if value != "":
+            return value
+
+    return ""
+
+
+def get_run_field(
+    name: str,
+    conditions: dict,
+    config: dict,
+    metadata: dict,
+    pre: dict,
+    targets: dict,
+) -> Any:
+    sources = [
+        config,
+        conditions,
+        metadata,
+        pre,
+        targets,
+    ]
+
+    aliases = {
+        "taps": ["taps", "num_taps", "tap_count"],
+        "data_width": ["data_width", "width"],
+        "coeff_width": ["coeff_width", "coefficient_width"],
+        "acc_width": ["acc_width", "accumulator_width"],
+        "utilization": [
+            "requested_utilization_percent",
+            "utilization",
+            "util",
+        ],
+        "clock_period_ns": [
+            "clock_period_ns",
+            "clk_period",
+            "clock_period",
+        ],
+        "timing_repair": [
+            "enable_repair_timing",
+            "timing_repair",
+            "repair_timing",
+        ],
+        "ai_mode": [
+            "ai_mode",
+            "ai_enabled",
+            "use_ai",
+        ],
+        "requested_place_density": [
+            "requested_place_density",
+            "place_density_target",
+            "place_density",
+        ],
+        "actual_place_density": [
+            "actual_place_density",
+            "placement_density_used",
+            "place_density_used",
+        ],
+        "recommended_place_density": [
+            "recommended_place_density",
+            "ai_recommended_place_density",
+        ],
+        "ai_advice_match": [
+            "ai_advice_match",
+            "advice_match",
+        ],
+        "ai_advice_applied": [
+            "ai_advice_applied",
+            "ai_applied",
+        ],
+        "ai_placement_status": [
+            "ai_placement_status",
+            "placement_status",
+        ],
+    }
+
+    return first_value(
+        *[
+            lookup(source, *aliases[name])
+            for source in sources
+        ]
+    )
+
+
+def load_status_records(
+    root: Path,
+) -> tuple[dict, dict, int]:
+    statuses = {}
+    status_paths = {}
+    skipped = 0
+
+    for json_path in sorted(root.rglob("*.json")):
+        if is_comparison_path(json_path, root):
+            skipped += 1
+            continue
+
+        value = read_json(json_path)
+
+        if not value:
+            continue
+
+        if not any(
+            key in value
+            for key in (
+                "job_outcome",
+                "last_completed_stage",
+                "failure_reason",
+            )
+        ):
+            continue
+
+        run_id = norm_run_id(
+            value.get("run_id") or json_path.stem
+        )
+
+        if run_id and run_id not in statuses:
+            statuses[run_id] = value
+            status_paths[run_id] = str(json_path)
+
+    return statuses, status_paths, skipped
+
+
+def discover_runs(root: Path) -> tuple[dict, int]:
+    runs = {}
+    skipped = 0
+
+    for conditions_path in sorted(
+        root.rglob("run_conditions.csv")
+    ):
+        directory = conditions_path.parent
+
+        if is_comparison_path(directory, root):
+            skipped += 1
+            continue
+
+        conditions = read_one_csv(conditions_path)
+        metadata = read_one_csv(directory / "fir_features.csv")
+        pre = read_one_csv(
+            directory / "preplacement_features.csv"
+        )
+        targets = read_one_csv(
+            directory / "physical_targets.csv"
+        )
+        config = get_configuration(directory)
+
+        run_id = norm_run_id(
+            first_value(
+                lookup(conditions, "run_id"),
+                lookup(config, "run_id"),
+                lookup(metadata, "run_id"),
+                directory.name,
+            )
+        )
+
+        if not run_id:
+            continue
+
+        if run_id in runs:
+            print(
+                f"ERROR: duplicate primary run_id {run_id}: "
+                f"{runs[run_id]['dir']} and {directory}",
+                file=sys.stderr,
+            )
+            raise RuntimeError("Duplicate primary run ID")
+
+        runs[run_id] = {
+            "dir": directory,
+            "conditions": conditions,
+            "config": config,
+            "meta": metadata,
+            "pre": pre,
+            "targets": targets,
+        }
+
+    return runs, skipped
+
+
+def build_audit_row(
+    run_id: str,
+    data: dict,
+    status: dict,
+    status_path: str,
+) -> dict:
+    conditions = data["conditions"]
+    config = data["config"]
+    metadata = data["meta"]
+    pre = data["pre"]
+    targets = data["targets"]
+
+    if pre and targets:
+        state = "artifacts_complete"
+    elif pre:
+        state = "features_present_targets_missing"
+    elif targets:
+        state = "targets_present_features_missing"
+    else:
+        state = "run_conditions_only"
+
+    period = num(
+        get_run_field(
+            "clock_period_ns",
+            conditions,
+            config,
+            metadata,
+            pre,
+            targets,
+        )
+    )
+
+    utilization = num(
+        get_run_field(
+            "utilization",
+            conditions,
+            config,
+            metadata,
+            pre,
+            targets,
+        )
+    )
+
+    ai_mode = normalize_ai_mode(
+        get_run_field(
+            "ai_mode",
+            conditions,
+            config,
+            metadata,
+            pre,
+            targets,
+        )
+    )
+
+    timing_repair = normalize_bool(
+        get_run_field(
+            "timing_repair",
+            conditions,
+            config,
+            metadata,
+            pre,
+            targets,
+        )
+    )
+
+    requested_density = get_run_field(
+        "requested_place_density",
+        conditions,
+        config,
+        metadata,
+        pre,
+        targets,
+    )
+
+    actual_density = get_run_field(
+        "actual_place_density",
+        conditions,
+        config,
+        metadata,
+        pre,
+        targets,
+    )
+
+    recommended_density = get_run_field(
+        "recommended_place_density",
+        conditions,
+        config,
+        metadata,
+        pre,
+        targets,
+    )
+
+    row = {
+        "run_id": run_id,
+        "configuration_status": state,
+        "job_outcome": status.get("job_outcome", ""),
+        "last_completed_stage": status.get(
+            "last_completed_stage", ""
+        ),
+        "failure_reason": status.get("failure_reason", ""),
+        "feature_artifact_status": (
+            "received" if pre else "missing"
+        ),
+        "feature_source_file": (
+            str(data["dir"] / "preplacement_features.csv")
+            if pre else ""
+        ),
+        "status_source_file": status_path,
+        "taps": get_run_field(
+            "taps", conditions, config, metadata, pre, targets
+        ),
+        "data_width": get_run_field(
+            "data_width", conditions, config, metadata, pre, targets
+        ),
+        "coeff_width": get_run_field(
+            "coeff_width", conditions, config, metadata, pre, targets
+        ),
+        "acc_width": get_run_field(
+            "acc_width", conditions, config, metadata, pre, targets
+        ),
+        "utilization": (
+            utilization if utilization is not None else ""
+        ),
+        "place_density": requested_density,
+        "clock_period": (
+            period if period is not None else ""
+        ),
+        "clock_period_ns": (
+            period if period is not None else ""
+        ),
+        "frequency_mhz": (
+            1000.0 / period
+            if period is not None and period > 0
+            else ""
+        ),
+        "ai_mode": ai_mode,
+        "timing_repair": timing_repair,
+        "requested_place_density": requested_density,
+        "actual_place_density": actual_density,
+        "recommended_place_density": recommended_density,
+        "ai_advice_match": get_run_field(
+            "ai_advice_match",
+            conditions, config, metadata, pre, targets
+        ),
+        "ai_advice_applied": get_run_field(
+            "ai_advice_applied",
+            conditions, config, metadata, pre, targets
+        ),
+        "ai_placement_status": get_run_field(
+            "ai_placement_status",
+            conditions, config, metadata, pre, targets
+        ),
+        "run_directory": str(data["dir"]),
+        "physical_targets_status": (
+            "received" if targets else "missing"
+        ),
+    }
+
+    # Preserve all available source fields.
+    for section in (
+        "conditions",
+        "config",
+        "meta",
+        "pre",
+        "targets",
+    ):
+        for key, value in data[section].items():
+            if key not in row:
+                row[key] = value
+
+    return row
+
+
+def canonical_match_value(field: str, value: Any) -> str:
+    if value is None or str(value).strip() == "":
+        return ""
+
+    if field in {
+        "utilization",
+        "clock_period_ns",
+    }:
+        number = num(value)
+        return "" if number is None else f"{number:.8g}"
+
+    if field == "timing_repair":
+        return normalize_bool(value)
+
+    return str(value).strip().lower()
+
+
+def compare_pair(
+    baseline: dict,
+    ai: dict,
+) -> dict:
+    result = {}
+
+    missing_match_fields = []
+    mismatches = []
+
+    for field in MATCH_FIELDS:
+        base_value = canonical_match_value(
+            field, baseline.get(field, "")
+        )
+        ai_value = canonical_match_value(
+            field, ai.get(field, "")
+        )
+
+        result[f"baseline_{field}"] = base_value
+        result[f"ai_{field}"] = ai_value
+
+        if not base_value or not ai_value:
+            missing_match_fields.append(field)
+        elif base_value != ai_value:
+            mismatches.append(field)
+
+    density_base = num(
+        baseline.get("actual_place_density")
+    )
+    density_ai = num(
+        ai.get("actual_place_density")
+    )
+
+    density_match = (
+        density_base is not None
+        and density_ai is not None
+        and abs(density_base - density_ai) <= 1e-6
+    )
+
+    result["baseline_run_id"] = baseline["run_id"]
+    result["ai_run_id"] = ai["run_id"]
+
+    result["baseline_actual_place_density"] = (
+        density_base if density_base is not None else ""
+    )
+    result["ai_actual_place_density"] = (
+        density_ai if density_ai is not None else ""
+    )
+
+    result["density_match"] = (
+        "true" if density_match else "false"
+    )
+
+    result["configuration_mismatches"] = ";".join(mismatches)
+    result["missing_match_fields"] = ";".join(
+        missing_match_fields
+    )
+
+    base_complete = (
+        baseline.get("configuration_status")
+        == "artifacts_complete"
+    )
+    ai_complete = (
+        ai.get("configuration_status")
+        == "artifacts_complete"
+    )
+
+    result["baseline_artifacts_complete"] = str(
+        base_complete
+    ).lower()
+    result["ai_artifacts_complete"] = str(
+        ai_complete
+    ).lower()
+
+    same_configuration = (
+        not mismatches and not missing_match_fields
+    )
+
+    valid = (
+        same_configuration
+        and density_match
+        and base_complete
+        and ai_complete
+    )
+
+    result["matched_configuration"] = (
+        "true" if same_configuration else "false"
+    )
+
+    result["comparison_valid"] = (
+        "true" if valid else "false"
+    )
+
+    if not same_configuration:
+        result["comparison_reason"] = (
+            "configuration_mismatch_or_missing_fields"
+        )
+    elif not density_match:
+        result["comparison_reason"] = (
+            "actual_placement_density_missing_or_mismatched"
+        )
+    elif not base_complete or not ai_complete:
+        result["comparison_reason"] = (
+            "incomplete_artifacts"
+        )
+    else:
+        result["comparison_reason"] = "valid"
+
+    metric_sources = {
+        "baseline": [
+            baseline.get("_targets", {}),
+            baseline.get("_meta", {}),
+        ],
+        "ai": [
+            ai.get("_targets", {}),
+            ai.get("_meta", {}),
+        ],
+    }
+
+    for metric, aliases in METRIC_ALIASES.items():
+        base_value = metric_value(
+            metric_sources["baseline"], aliases
+        )
+        ai_value = metric_value(
+            metric_sources["ai"], aliases
+        )
+
+        result[f"baseline_{metric}"] = base_value
+        result[f"ai_{metric}"] = ai_value
+
+        base_number = num(base_value)
+        ai_number = num(ai_value)
+
+        if valid and base_number is not None and ai_number is not None:
+            difference = ai_number - base_number
+
+            result[f"{metric}_difference_ai_minus_baseline"] = (
+                difference
+            )
+
+            if base_number != 0:
+                result[f"{metric}_change_percent"] = (
+                    difference / abs(base_number) * 100.0
+                )
+            else:
+                result[f"{metric}_change_percent"] = ""
+        else:
+            result[f"{metric}_difference_ai_minus_baseline"] = ""
+            result[f"{metric}_change_percent"] = ""
+
+    return result
+
+
+def discover_comparison_pairs(
+    audit_rows: list[dict],
+) -> tuple[list[dict], list[dict]]:
+    baselines = []
+    ai_runs = []
+
+    for row in audit_rows:
+        if row.get("ai_mode") == "baseline":
+            baselines.append(row)
+        elif row.get("ai_mode") == "ai":
+            ai_runs.append(row)
+
+    pairs = []
+    unmatched = []
+
+    def config_key(row: dict) -> tuple:
+        return tuple(
+            canonical_match_value(
+                field, row.get(field, "")
+            )
+            for field in MATCH_FIELDS
+        )
+
+    baseline_groups = {}
+
+    for baseline in baselines:
+        baseline_groups.setdefault(
+            config_key(baseline), []
+        ).append(baseline)
+
+    used_ai_ids = set()
+
+    for baseline in baselines:
+        candidates = [
+            candidate
+            for candidate in ai_runs
+            if config_key(candidate) == config_key(baseline)
+            and candidate["run_id"] not in used_ai_ids
+        ]
+
+        if len(candidates) == 1:
+            ai = candidates[0]
+            used_ai_ids.add(ai["run_id"])
+
+            comparison = compare_pair(baseline, ai)
+
+            comparison["_baseline_run_id"] = baseline["run_id"]
+            comparison["_ai_run_id"] = ai["run_id"]
+
+            pairs.append(comparison)
+
+        elif len(candidates) > 1:
+            unmatched.append({
+                "run_id": baseline["run_id"],
+                "mode": "baseline",
+                "reason": "multiple_matching_ai_runs",
+            })
+
+        else:
+            unmatched.append({
+                "run_id": baseline["run_id"],
+                "mode": "baseline",
+                "reason": "no_matching_ai_run",
+            })
+
+    for ai in ai_runs:
+        if ai["run_id"] not in used_ai_ids:
+            unmatched.append({
+                "run_id": ai["run_id"],
+                "mode": "ai",
+                "reason": "no_unique_matching_baseline",
+            })
+
+    return pairs, unmatched
+
+
+def write_csv(
+    path: Path,
+    output_rows: list[dict],
+    initial_fields: list[str] | None = None,
+) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+
+    fields = list(initial_fields or [])
+
+    for row in output_rows:
+        for key in row:
+            if key not in fields:
+                fields.append(key)
+
+    if not fields:
+        fields = ["run_id"]
+
+    with path.open(
+        "w",
+        newline="",
+        encoding="utf-8",
+    ) as output_file:
+        writer = csv.DictWriter(
+            output_file,
+            fieldnames=fields,
+            extrasaction="ignore",
+        )
+        writer.writeheader()
+        writer.writerows(output_rows)
+
+
+def write_summary(
+    path: Path,
+    audit_rows: list[dict],
+    pairs: list[dict],
+    unmatched: list[dict],
+) -> dict:
+    valid_pairs = [
+        pair for pair in pairs
+        if pair.get("comparison_valid") == "true"
+    ]
+
+    invalid_pairs = [
+        pair for pair in pairs
+        if pair.get("comparison_valid") != "true"
+    ]
+
+    summary = {
+        "total_primary_runs": len(audit_rows),
+        "baseline_runs": sum(
+            row.get("ai_mode") == "baseline"
+            for row in audit_rows
+        ),
+        "ai_runs": sum(
+            row.get("ai_mode") == "ai"
+            for row in audit_rows
+        ),
+        "paired_runs": len(pairs),
+        "valid_comparisons": len(valid_pairs),
+        "invalid_comparisons": len(invalid_pairs),
+        "unmatched_runs": len(unmatched),
+        "comparison_policy": (
+            "Only comparisons with matching design and flow "
+            "configuration, matching actual placement density, "
+            "and complete feature/target artifacts are valid."
+        ),
+        "missing_measurements_policy": (
+            "Missing values remain blank. No measurements "
+            "or configurations are fabricated."
+        ),
+        "valid_comparisons_detail": valid_pairs,
+        "invalid_comparisons_detail": invalid_pairs,
+        "unmatched_runs_detail": unmatched,
+    }
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(summary, indent=2, default=str),
+        encoding="utf-8",
+    )
+
+    return summary
+
+
+def write_markdown_report(
+    path: Path,
+    summary: dict,
+    pairs: list[dict],
+    unmatched: list[dict],
+) -> None:
+    lines = [
+        "# FIR Baseline vs AI Comparison Report",
+        "",
+        "## Run summary",
+        "",
+        f"- Primary runs: {summary['total_primary_runs']}",
+        f"- Baseline runs: {summary['baseline_runs']}",
+        f"- AI runs: {summary['ai_runs']}",
+        f"- Paired runs: {summary['paired_runs']}",
+        f"- Valid comparisons: {summary['valid_comparisons']}",
+        f"- Invalid comparisons: {summary['invalid_comparisons']}",
+        f"- Unmatched runs: {summary['unmatched_runs']}",
+        "",
+        "## Comparison policy",
+        "",
+        summary["comparison_policy"],
+        "",
+        summary["missing_measurements_policy"],
+        "",
+        "A positive WNS/TNS difference means the AI value is "
+        "numerically higher. For wirelength and congestion, "
+        "a negative difference means the AI value is lower. "
+        "Interpret each metric according to its definition.",
+        "",
+        "## Paired comparisons",
+        "",
+        "| Baseline run | AI run | Valid | Reason |",
+        "|---|---|---|---|",
+    ]
+
+    for pair in pairs:
+        lines.append(
+            "| "
+            + str(pair.get("_baseline_run_id", ""))
+            + " | "
+            + str(pair.get("_ai_run_id", ""))
+            + " | "
+            + str(pair.get("comparison_valid", ""))
+            + " | "
+            + str(pair.get("comparison_reason", ""))
+            + " |"
+        )
+
+    lines.extend([
+        "",
+        "## Unmatched runs",
+        "",
+        "| Run ID | Mode | Reason |",
+        "|---|---|---|",
+    ])
+
+    for item in unmatched:
+        lines.append(
+            f"| {item['run_id']} | {item['mode']} "
+            f"| {item['reason']} |"
+        )
+
+    lines.extend([
+        "",
+        "## Important limitations",
+        "",
+        "- Only runs represented by downloaded artifacts are reported.",
+        "- Missing runs are not synthesized.",
+        "- Missing metric values remain blank.",
+        "- Invalid comparisons do not receive improvement percentages.",
+        "- AI and baseline results must use equivalent actual placement "
+        "density and matching flow settings before claiming improvement.",
+        "",
+    ])
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(lines), encoding="utf-8")
 
 
 def main() -> int:
@@ -107,39 +1035,16 @@ def main() -> int:
         required=True,
         type=Path,
     )
-
-    # Retained for compatibility with the workflow CLI.
-    # Artifact files drive the CSV rows; missing configurations
-    # are never synthesized.
     parser.add_argument(
         "--run-mode",
         choices=("sweep", "single"),
         default="sweep",
     )
-    parser.add_argument(
-        "--single-taps",
-        type=int,
-        default=8,
-    )
-    parser.add_argument(
-        "--single-data-width",
-        type=int,
-        default=8,
-    )
-    parser.add_argument(
-        "--single-utilization",
-        type=int,
-        default=40,
-    )
-    parser.add_argument(
-        "--single-clock-period",
-        type=float,
-        default=10.0,
-    )
-    parser.add_argument(
-        "--clock-periods",
-        default="5,7.5,10,12.5",
-    )
+    parser.add_argument("--single-taps", type=int, default=8)
+    parser.add_argument("--single-data-width", type=int, default=8)
+    parser.add_argument("--single-utilization", type=int, default=40)
+    parser.add_argument("--single-clock-period", type=float, default=10.0)
+    parser.add_argument("--clock-periods", default="5,7.5,10,12.5")
 
     args = parser.parse_args()
 
@@ -148,193 +1053,31 @@ def main() -> int:
             f"artifact directory does not exist: {args.artifacts}"
         )
 
-    # ---------------------------------------------------------
-    # Discover primary run directories.
-    # Comparison/baseline copies are deliberately excluded.
-    # ---------------------------------------------------------
+    try:
+        runs, skipped_comparison_runs = discover_runs(
+            args.artifacts
+        )
+    except RuntimeError:
+        return 2
 
-    runs = {}
-
-    conditions_files = sorted(
-        args.artifacts.rglob("run_conditions.csv")
+    statuses, status_paths, skipped_statuses = (
+        load_status_records(args.artifacts)
     )
 
-    skipped_comparison_runs = 0
-
-    for conditions_path in conditions_files:
-        directory = conditions_path.parent
-
-        if is_comparison_path(directory, args.artifacts):
-            skipped_comparison_runs += 1
-            continue
-
-        conditions = one(conditions_path)
-        metadata = one(directory / "fir_features.csv")
-        preplacement = one(
-            directory / "preplacement_features.csv"
-        )
-        targets = one(directory / "physical_targets.csv")
-
-        run_id = norm(
-            conditions.get("run_id")
-            or metadata.get("run_id")
-            or directory.name
-        )
-
-        if not run_id:
-            continue
-
-        if run_id in runs:
-            print(
-                f"ERROR: duplicate primary run_id {run_id}: "
-                f"{runs[run_id]['dir']} and {directory}",
-                file=sys.stderr,
-            )
-            return 2
-
-        runs[run_id] = {
-            "dir": directory,
-            "conditions": conditions,
-            "meta": metadata,
-            "pre": preplacement,
-            "targets": targets,
-        }
-
-    # ---------------------------------------------------------
-    # Discover status records.
-    # Comparison copies are excluded here too, so a baseline
-    # status record cannot override a primary run's status.
-    # ---------------------------------------------------------
-
-    statuses = {}
-    status_paths = {}
-    skipped_comparison_statuses = 0
-
-    for json_path in sorted(args.artifacts.rglob("*.json")):
-
-        if is_comparison_path(json_path, args.artifacts):
-            skipped_comparison_statuses += 1
-            continue
-
-        value = read_json(json_path)
-
-        if not value or not any(
-            key in value
-            for key in (
-                "job_outcome",
-                "last_completed_stage",
-                "failure_reason",
-            )
-        ):
-            continue
-
-        run_id = norm(
-            value.get("run_id") or json_path.stem
-        )
-
-        if run_id and run_id not in statuses:
-            statuses[run_id] = value
-            status_paths[run_id] = str(json_path)
-
-    # ---------------------------------------------------------
-    # Build CSV rows from discovered primary runs.
-    # ---------------------------------------------------------
-
-    output_rows = []
-    extra_fields = set()
+    audit_rows = []
 
     for run_id, data in sorted(runs.items()):
-
-        conditions = data["conditions"]
-        metadata = data["meta"]
-        preplacement = data["pre"]
-        targets = data["targets"]
-        status = statuses.get(run_id, {})
-
-        if preplacement and targets:
-            state = "artifacts_complete"
-        elif preplacement:
-            state = "features_present_targets_missing"
-        elif targets:
-            state = "targets_present_features_missing"
-        else:
-            state = "run_conditions_only"
-
-        period = num(
-            conditions.get("clock_period_ns")
-            or metadata.get("clock_period_ns")
+        audit_rows.append(
+            build_audit_row(
+                run_id,
+                data,
+                statuses.get(run_id, {}),
+                status_paths.get(run_id, ""),
+            )
         )
 
-        utilization = num(
-            conditions.get("requested_utilization_percent")
-        )
-
-        row = {
-            "run_id": (
-                conditions.get("run_id")
-                or metadata.get("run_id")
-                or run_id
-            ),
-            "configuration_status": state,
-            "job_outcome": status.get("job_outcome", ""),
-            "last_completed_stage": status.get(
-                "last_completed_stage", ""
-            ),
-            "failure_reason": status.get(
-                "failure_reason", ""
-            ),
-            "feature_artifact_status": (
-                "received" if preplacement else "missing"
-            ),
-            "feature_source_file": (
-                str(data["dir"] / "preplacement_features.csv")
-                if preplacement
-                else ""
-            ),
-            "status_source_file": status_paths.get(
-                run_id, ""
-            ),
-            "taps": metadata.get("taps", ""),
-            "data_width": metadata.get("data_width", ""),
-            "coeff_width": metadata.get("coeff_width", ""),
-            "acc_width": metadata.get("acc_width", ""),
-            "utilization": (
-                utilization if utilization is not None else ""
-            ),
-            "place_density": conditions.get(
-                "place_density_target", ""
-            ),
-            "clock_period": (
-                period if period is not None else ""
-            ),
-            "clock_period_ns": (
-                period if period is not None else ""
-            ),
-            "frequency_mhz": (
-                1000.0 / period
-                if period and period > 0
-                else ""
-            ),
-            "run_directory": str(data["dir"]),
-            "physical_targets_status": (
-                "received" if targets else "missing"
-            ),
-        }
-
-        for section in ("conditions", "pre", "targets"):
-            for key, value in data[section].items():
-                if key not in row:
-                    row[key] = value
-                    extra_fields.add(key)
-
-        output_rows.append(row)
-
-    # ---------------------------------------------------------
-    # Include status-only records from primary artifact paths.
-    # ---------------------------------------------------------
-
+    # Add status-only records.
     for run_id, status in sorted(statuses.items()):
-
         if run_id in runs:
             continue
 
@@ -358,52 +1101,72 @@ def main() -> int:
             ),
         })
 
-        output_rows.append(row)
+        audit_rows.append(row)
 
-    if not output_rows:
+    if not audit_rows:
         print(
             "ERROR: no primary run folders or status records found.",
             file=sys.stderr,
         )
         return 1
 
-    # ---------------------------------------------------------
-    # Write combined audit CSV.
-    # ---------------------------------------------------------
-
-    fields = CORE + sorted(extra_fields - set(CORE))
-
-    for row in output_rows:
-        for key in row:
-            if key not in fields:
-                fields.append(key)
-
-    args.output.parent.mkdir(
-        parents=True,
-        exist_ok=True,
+    # Write the original combined audit CSV.
+    write_csv(
+        args.output,
+        audit_rows,
+        CORE,
     )
 
-    with args.output.open(
-        "w",
-        newline="",
-        encoding="utf-8",
-    ) as output_file:
+    # Build baseline-versus-AI comparisons.
+    pairs, unmatched = discover_comparison_pairs(
+        audit_rows
+    )
 
-        writer = csv.DictWriter(
-            output_file,
-            fieldnames=fields,
-            extrasaction="ignore",
-        )
+    comparison_output = (
+        args.output.parent / "baseline_vs_ai_comparison.csv"
+    )
 
-        writer.writeheader()
-        writer.writerows(output_rows)
+    summary_output = (
+        args.output.parent / "baseline_vs_ai_summary.json"
+    )
+
+    report_output = (
+        args.output.parent / "baseline_vs_ai_report.md"
+    )
+
+    write_csv(
+        comparison_output,
+        pairs,
+        [
+            "baseline_run_id",
+            "ai_run_id",
+            "matched_configuration",
+            "density_match",
+            "comparison_valid",
+            "comparison_reason",
+        ],
+    )
+
+    summary = write_summary(
+        summary_output,
+        audit_rows,
+        pairs,
+        unmatched,
+    )
+
+    write_markdown_report(
+        report_output,
+        summary,
+        pairs,
+        unmatched,
+    )
 
     complete = sum(
-        row["configuration_status"] == "artifacts_complete"
-        for row in output_rows
+        row.get("configuration_status") == "artifacts_complete"
+        for row in audit_rows
     )
 
-    print(f"Run folders discovered: {len(runs)}")
+    print(f"Primary run folders discovered: {len(runs)}")
     print(
         "Comparison run folders skipped: "
         f"{skipped_comparison_runs}"
@@ -411,25 +1174,28 @@ def main() -> int:
     print(f"Status records found: {len(statuses)}")
     print(
         "Comparison status JSON files skipped: "
-        f"{skipped_comparison_statuses}"
+        f"{skipped_statuses}"
     )
-    print(f"Rows written: {len(output_rows)}")
+    print(f"Audit rows written: {len(audit_rows)}")
     print(f"Complete artifact sets: {complete}")
-    print(
-        "Configured sweep clock periods (ns): "
-        f"{args.clock_periods}"
-    )
+    print(f"Baseline runs: {summary['baseline_runs']}")
+    print(f"AI runs: {summary['ai_runs']}")
+    print(f"Paired runs: {summary['paired_runs']}")
+    print(f"Valid comparisons: {summary['valid_comparisons']}")
+    print(f"Invalid comparisons: {summary['invalid_comparisons']}")
+    print(f"Unmatched runs: {summary['unmatched_runs']}")
+    print(f"Configured sweep clock periods: {args.clock_periods}")
+    print(f"Combined audit CSV: {args.output}")
+    print(f"Comparison CSV: {comparison_output}")
+    print(f"Summary JSON: {summary_output}")
+    print(f"Markdown report: {report_output}")
 
     if args.run_mode == "sweep" and len(runs) != 576:
         print(
-            "WARNING: expected 576 sweep configurations from "
-            "the updated workflow; found artifacts for "
-            f"{len(runs)} primary run folders. "
-            "No missing rows were fabricated.",
+            "WARNING: expected 576 primary run folders, "
+            f"but found {len(runs)}. Missing runs were not fabricated.",
             file=sys.stderr,
         )
-
-    print(f"Combined CSV: {args.output}")
 
     return 0
 
