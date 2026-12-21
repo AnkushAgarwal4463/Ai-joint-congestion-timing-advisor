@@ -81,6 +81,39 @@ CONDITION_PREDICTORS = (
     "core_utilization_netlist_percent",
 )
 
+# Only these synthesized/pre-placement fields may enter the model.
+# Unknown columns are retained nowhere in the training table.
+NETLIST_PREDICTOR_ALLOWLIST = (
+    "cell_count",
+    "combinational_cell_count",
+    "sequential_cell_count",
+    "avg_bit_fanout",
+    "max_bit_fanout",
+    "std_bit_fanout",
+    "netname_count",
+    "total_net_bits",
+    "unique_cell_type_count",
+    "buffer_inverter_count",
+    "netlist_area_um2",
+    "port_bit_count",
+)
+
+# Density is excluded by default until the flow proves it is a
+# requested pre-placement setting (not a post-placement observation).
+CONDITION_PREDICTORS_EXCLUDED_PENDING_PROVENANCE = (
+    "place_density_target",
+    "floorplan_utilization_percent",
+    "core_area_scale",
+    "die_width_um",
+    "die_height_um",
+    "die_area_um2",
+    "core_width_um",
+    "core_height_um",
+    "core_area_um2",
+    "netlist_area_um2",
+    "core_utilization_netlist_percent",
+)
+
 
 # ------------------------------------------------------------
 # METADATA: never automatically used as model predictors
@@ -488,11 +521,18 @@ def build_rows(
         "acc_width",
     }
 
+    approved_netlist = {
+        normalize_key(name): name
+        for name in NETLIST_PREDICTOR_ALLOWLIST
+    }
     for key, value in netlist.items():
-        if normalize_key(key) in excluded_netlist_metadata:
+        normalized = normalize_key(key)
+        if normalized in excluded_netlist_metadata:
             continue
-
-        base[key] = value
+        if normalized not in approved_netlist:
+            continue
+        # Canonical names keep schemas stable across runs.
+        base[approved_netlist[normalized]] = value
 
     # --------------------------------------------------------
     # Predictors: explicitly approved run conditions
@@ -524,11 +564,9 @@ def build_rows(
 
     main["source"] = "main_flow"
 
-    main["grt_congestion_iterations"] = str(
-        lookup(
-            conditions,
-            "grt_congestion_iterations",
-        ) or "50"
+    main["grt_congestion_iterations"] = lookup(
+        conditions,
+        "grt_congestion_iterations",
     )
 
     main["grt_layer_adjustment"] = str(
@@ -612,12 +650,10 @@ def classify_columns(
         CONDITION_PREDICTORS
     )
 
-    # The predictor list is explicitly constructed.
-    netlist_predictors = []
-
-    # These are populated from actual pre-placement CSV headers
-    # by the caller and stored in the output schema.
-    # Do not infer predictors from arbitrary output columns.
+    netlist_predictors = [
+        key for key in NETLIST_PREDICTOR_ALLOWLIST
+        if key in fields
+    ]
 
     return {
         "identifiers_and_metadata": [
@@ -632,6 +668,7 @@ def classify_columns(
         "run_condition_predictors": [
             key for key in CONDITION_PREDICTORS
             if key in fields
+            and key not in CONDITION_PREDICTORS_EXCLUDED_PENDING_PROVENANCE
         ],
         "targets": [
             key for key in fields
@@ -656,9 +693,13 @@ def classify_columns(
             "baseline and AI-assisted runs."
         ),
         "density_policy": (
-            "place_density_target is a pre-placement condition. "
-            "place_density_used, actual_place_density and "
-            "recommended_place_density are metadata, not predictors."
+            "Density-related fields are excluded from predictors until "
+            "the flow proves they are selected before placement. "
+            "Actual/effective/recommended density are metadata or targets."
+        ),
+        "netlist_predictor_allowlist": list(NETLIST_PREDICTOR_ALLOWLIST),
+        "excluded_condition_predictors_pending_provenance": list(
+            CONDITION_PREDICTORS_EXCLUDED_PENDING_PROVENANCE
         ),
     }
 
@@ -756,19 +797,14 @@ def main() -> int:
             run_dir / "preplacement_features.csv"
         )
 
+        allowed = {normalize_key(x) for x in NETLIST_PREDICTOR_ALLOWLIST}
         for key in netlist:
-            if normalize_key(key) not in {
-                "run_id",
-                "design_id",
-                "design_family",
-                "source",
-                "ai_mode",
-                "taps",
-                "data_width",
-                "coeff_width",
-                "acc_width",
-            }:
-                netlist_predictor_fields.add(key)
+            if normalize_key(key) in allowed:
+                canonical = next(
+                    x for x in NETLIST_PREDICTOR_ALLOWLIST
+                    if normalize_key(x) == normalize_key(key)
+                )
+                netlist_predictor_fields.add(canonical)
 
         rows = build_rows(
             run_dir,
@@ -852,6 +888,20 @@ def main() -> int:
     columns["netlist_features_predictors"] = sorted(
         key for key in netlist_predictor_fields
         if key in fields
+    )
+
+    columns["missingness_by_column"] = {
+        key: sum(
+            1 for row in all_rows
+            if str(row.get(key, "")).strip() == ""
+        )
+        for key in fields
+    }
+    columns["row_count"] = len(all_rows)
+    columns["training_source_policy"] = (
+        "Filter source == main_flow for primary model training. "
+        "GRT sweep rows are separate experiments and must be grouped "
+        "with their parent run_id if used."
     )
 
     # Ensure predictor and target groups do not overlap.
