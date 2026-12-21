@@ -499,9 +499,16 @@ if {$ai_mode == 1} {
         }
 
         set ai_recommended_density [expr {double($candidate_density)}]
-        set place_density $ai_recommended_density
+        set experiment_mode [fir_env AI_EXPERIMENT_MODE density_optimization]
+        if {$experiment_mode eq "density_optimization"} {
+            set place_density $ai_recommended_density
+        } else {
+            # Controlled flag-only experiment: preserve the baseline density.
+            set place_density $baseline_density
+            fir_log "AI_DENSITY_RECOMMENDATION_IGNORED_FOR_FLAG_ONLY: [format %.4f $ai_recommended_density]"
+        }
 
-        if {$core_util_fraction ne ""} {
+        if {$experiment_mode eq "density_optimization" && $core_util_fraction ne ""} {
             set min_ai_density [expr {
                 min(1.0, $core_util_fraction + 0.05)
             }]
@@ -512,10 +519,11 @@ if {$ai_mode == 1} {
             }
         }
 
-        set ai_density_applied 1
+        set ai_density_changed [expr {abs($place_density - $baseline_density) > 1.0e-9}]
+        set ai_density_applied $ai_density_changed
 
         fir_log "AI_RECOMMENDED_PLACE_DENSITY: [format %.4f $ai_recommended_density]"
-        fir_log "AI_PLACE_DENSITY_APPLIED: true"
+        fir_log "AI_PLACE_DENSITY_APPLIED: [expr {$ai_density_changed ? "true" : "false"}]"
     } else {
         fir_log "AI_RECOMMENDED_PLACE_DENSITY: unavailable"
         fir_log "AI_PLACE_DENSITY_APPLIED: false"
@@ -526,7 +534,11 @@ if {$ai_mode == 1} {
         fir_log "AI_RECOMMENDED_UTILIZATION_ADVISORY_ONLY: [dict get $ai_advice recommended_utilization]"
     }
 
-    fir_log "AI_NOTE: recommended placement density is applied when present; recommended utilization remains advisory-only"
+    fir_log "AI_EXPERIMENT_MODE: [fir_env AI_EXPERIMENT_MODE density_optimization]"
+    fir_log "AI_DENSITY_CHANGED: [expr {$ai_density_changed ? "true" : "false"}]"
+    fir_log "AI_TIMING_DRIVEN_RECOMMENDED: [dict get $ai_advice timing_driven]"
+    fir_log "AI_ROUTABILITY_DRIVEN_RECOMMENDED: [dict get $ai_advice routability_driven]"
+    fir_log "AI_NOTE: density changes only in density_optimization mode; recommended utilization remains advisory-only"
 
 } else {
     fir_log "AI_ADVISOR_EXECUTION_STATUS: not_requested"
@@ -560,6 +572,7 @@ if {$ai_mode == 1} {
 fir_log "PLACEMENT_DENSITY_USED: [format %.4f $place_density]"
 fir_log "GLOBAL_PLACEMENT_DENSITY_ARGUMENT: [format %.4f $place_density]"
 fir_log "GLOBAL_PLACEMENT_COMMAND: global_placement $gp_args"
+fir_log "AI_EFFECTIVE_CONTROL_CHANGE: [expr {$ai_mode == 1 && ([llength $ai_gp_args] > 0 || $ai_density_changed)}]"
 
 # ------------------------------------------------------------
 # 12. Place I/O pins
