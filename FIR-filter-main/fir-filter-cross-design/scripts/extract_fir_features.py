@@ -2028,6 +2028,21 @@ def validate_configuration(
             f"{manifest_mode!r}."
         )
 
+    # If the caller did not provide a density, recover the requested target
+    # from the run manifest. Do not substitute the achieved density: these are
+    # different quantities and must remain distinguishable in the dataset.
+    if args.place_density is None:
+        manifest_density = first_manifest_value(
+            manifest,
+            ("place_density", "place_density_target", "placement_density"),
+        )
+        if manifest_density is not None:
+            args.place_density = finite_float(manifest_density)
+            if args.place_density is None:
+                raise ValueError(
+                    "configuration.json contains an invalid placement-density value."
+                )
+
     expected = {
         "run_id": args.run_id or run_dir.name,
         "design_id": args.design_id,
@@ -3162,8 +3177,13 @@ def main() -> int:
     parser.add_argument(
         "--place-density",
         type=float,
-        required=True,
-        help="Placement density target as a fraction, e.g. 0.70",
+        default=None,
+        help=(
+            "Optional requested placement density as a fraction (e.g. 0.70). "
+            "If omitted, the value is read from configuration.json when "
+            "available. If neither source provides it, it remains blank; "
+            "the extractor will not guess a requested density."
+        ),
     )
 
     parser.add_argument(
@@ -3215,9 +3235,9 @@ def main() -> int:
                 "--utilization must be > 0 and <= 100."
             )
 
-    if not (0 < args.place_density <= 1):
+    if args.place_density is not None and not (0 < args.place_density <= 1):
         parser.error(
-            "--place-density must be > 0 and <= 1."
+            "--place-density must be > 0 and <= 1 when supplied."
         )
 
     if args.clock_period <= 0:
@@ -3248,6 +3268,20 @@ def main() -> int:
             run_dir,
             netlist_path,
         )
+
+        if args.place_density is not None and not (0 < args.place_density <= 1):
+            raise ValueError(
+                "Placement density from CLI/manifest must be > 0 and <= 1."
+            )
+
+        if args.place_density is None:
+            print(
+                "WARNING: requested placement density was not supplied and "
+                "was not found in configuration.json; it will be blank in "
+                "run_conditions.csv. This does not affect extraction of "
+                "synthesized-netlist predictors.",
+                file=sys.stderr,
+            )
 
         manifest_mode = str(
             first_manifest_value(
