@@ -27,6 +27,8 @@ from typing import Any
 
 CORE = [
     "run_id",
+    "design_id",
+    "design_family",
     "configuration_status",
     "job_outcome",
     "last_completed_stage",
@@ -58,6 +60,7 @@ CORE = [
 
 METRIC_ALIASES = {
     "wirelength": [
+        "wirelength_um",
         "wirelength",
         "total_wirelength",
         "global_route_wirelength",
@@ -65,22 +68,28 @@ METRIC_ALIASES = {
         "estimated_wirelength",
     ],
     "wns": [
+        "wns_setup_ns",
         "wns",
         "setup_wns",
         "setup_slack",
         "worst_negative_slack",
     ],
     "tns": [
+        "tns_setup_ns",
         "tns",
         "setup_tns",
         "total_negative_slack",
     ],
     "hold_wns": [
+        "wns_hold_ns",
         "hold_wns",
         "hold_slack",
         "worst_hold_slack",
     ],
     "congestion": [
+        "grt_usage_percent",
+        "grt_total_demand",
+        "grt_total_resource",
         "congestion",
         "congestion_percent",
         "total_congestion",
@@ -88,12 +97,14 @@ METRIC_ALIASES = {
         "global_route_congestion",
     ],
     "drc_violations": [
+        "final_detailed_route_violations",
         "drc_violations",
         "drc_count",
         "violation_count",
         "total_violations",
     ],
     "overflow": [
+        "grt_total_overflow",
         "overflow",
         "global_route_overflow",
         "total_overflow",
@@ -102,6 +113,7 @@ METRIC_ALIASES = {
 
 
 MATCH_FIELDS = [
+    "design_id",
     "taps",
     "data_width",
     "coeff_width",
@@ -285,6 +297,8 @@ def get_run_field(
     ]
 
     aliases = {
+        "design_id": ["design_id", "design_name", "design"],
+        "design_family": ["design_family", "family"],
         "taps": ["taps", "num_taps", "tap_count"],
         "data_width": ["data_width", "width"],
         "coeff_width": ["coeff_width", "coefficient_width"],
@@ -532,6 +546,12 @@ def build_audit_row(
 
     row = {
         "run_id": run_id,
+        "design_id": get_run_field(
+            "design_id", conditions, config, metadata, pre, targets
+        ),
+        "design_family": get_run_field(
+            "design_family", conditions, config, metadata, pre, targets
+        ),
         "configuration_status": state,
         "job_outcome": status.get("job_outcome", ""),
         "last_completed_stage": status.get(
@@ -680,26 +700,59 @@ def compare_pair(
         "true" if density_match else "false"
     )
 
+    requested_base = num(baseline.get("requested_place_density"))
+    requested_ai = num(ai.get("requested_place_density"))
+    requested_density_match = (
+        requested_base is not None
+        and requested_ai is not None
+        and abs(requested_base - requested_ai) <= 1e-6
+    )
+    result["requested_density_match"] = str(
+        requested_density_match
+    ).lower()
+    result["baseline_requested_place_density"] = (
+        requested_base if requested_base is not None else ""
+    )
+    result["ai_requested_place_density"] = (
+        requested_ai if requested_ai is not None else ""
+    )
+    result["ai_actual_density_changed_vs_baseline"] = (
+        "unknown" if density_base is None or density_ai is None
+        else ("true" if abs(density_base - density_ai) > 1e-6 else "false")
+    )
+    result["baseline_ai_advice_applied"] = baseline.get("ai_advice_applied", "")
+    result["ai_ai_advice_applied"] = ai.get("ai_advice_applied", "")
+    result["baseline_ai_placement_status"] = baseline.get("ai_placement_status", "")
+    result["ai_ai_placement_status"] = ai.get("ai_placement_status", "")
+
     result["configuration_mismatches"] = ";".join(mismatches)
     result["missing_match_fields"] = ";".join(
         missing_match_fields
     )
 
-    base_complete = (
-        baseline.get("configuration_status")
-        == "artifacts_complete"
+    base_artifacts_complete = (
+        baseline.get("configuration_status") == "artifacts_complete"
     )
-    ai_complete = (
-        ai.get("configuration_status")
-        == "artifacts_complete"
+    ai_artifacts_complete = (
+        ai.get("configuration_status") == "artifacts_complete"
     )
 
+    success_values = {"success", "succeeded", "completed", "complete", "passed", "true", "0"}
+    base_outcome = str(baseline.get("job_outcome", "")).strip().lower()
+    ai_outcome = str(ai.get("job_outcome", "")).strip().lower()
+    base_success = base_outcome in success_values
+    ai_success = ai_outcome in success_values
+    base_complete = base_artifacts_complete and base_success
+    ai_complete = ai_artifacts_complete and ai_success
+
     result["baseline_artifacts_complete"] = str(
-        base_complete
+        base_artifacts_complete
     ).lower()
     result["ai_artifacts_complete"] = str(
-        ai_complete
+        ai_artifacts_complete
     ).lower()
+    result["baseline_job_success"] = str(base_success).lower()
+    result["ai_job_success"] = str(ai_success).lower()
 
     same_configuration = (
         not mismatches and not missing_match_fields
@@ -708,6 +761,7 @@ def compare_pair(
     valid = (
         same_configuration
         and density_match
+        and requested_density_match
         and base_complete
         and ai_complete
     )
@@ -724,26 +778,28 @@ def compare_pair(
         result["comparison_reason"] = (
             "configuration_mismatch_or_missing_fields"
         )
+    elif not requested_density_match:
+        result["comparison_reason"] = (
+            "requested_placement_density_missing_or_mismatched"
+        )
     elif not density_match:
         result["comparison_reason"] = (
             "actual_placement_density_missing_or_mismatched"
         )
-    elif not base_complete or not ai_complete:
+    elif not base_artifacts_complete or not ai_artifacts_complete:
+        result["comparison_reason"] = "incomplete_artifacts"
+    elif not base_success or not ai_success:
         result["comparison_reason"] = (
-            "incomplete_artifacts"
+            "job_success_unverified_or_failed"
         )
     else:
         result["comparison_reason"] = "valid"
 
+    # build_audit_row flattens target and metadata fields into each row;
+    # there are no nested _targets/_meta objects in the audit records.
     metric_sources = {
-        "baseline": [
-            baseline.get("_targets", {}),
-            baseline.get("_meta", {}),
-        ],
-        "ai": [
-            ai.get("_targets", {}),
-            ai.get("_meta", {}),
-        ],
+        "baseline": [baseline],
+        "ai": [ai],
     }
 
     for metric, aliases in METRIC_ALIASES.items():
@@ -813,10 +869,24 @@ def discover_comparison_pairs(
     used_ai_ids = set()
 
     for baseline in baselines:
+        baseline_design = canonical_match_value(
+            "design_id", baseline.get("design_id", "")
+        )
+        if not baseline_design:
+            unmatched.append({
+                "run_id": baseline["run_id"],
+                "mode": "baseline",
+                "reason": "missing_design_id_cannot_pair_safely",
+            })
+            continue
+
         candidates = [
             candidate
             for candidate in ai_runs
-            if config_key(candidate) == config_key(baseline)
+            if canonical_match_value(
+                "design_id", candidate.get("design_id", "")
+            )
+            and config_key(candidate) == config_key(baseline)
             and candidate["run_id"] not in used_ai_ids
         ]
 
