@@ -1,9 +1,10 @@
 # Joint congestion + timing advisor, schema version 3.
 # Source this file from the OpenROAD FIR physical-design flow.
 #
-# The advisor consumes pre-generated predictions. It does not modify the
-# floorplan, utilization, or PLACE_DENSITY. It only returns optional
-# global_placement flags (-timing_driven / -routability_driven).
+# The advisor consumes pre-generated predictions and returns optional
+# global_placement flags plus a recommended placement density. flow_fir.tcl
+# decides whether density is applied (density_optimization mode) or held at
+# baseline (flag_only experiment). Advice generation is not proof of application.
 # Always validate predictions against actual STA and routing results.
 
 # ------------------------------------------------------------
