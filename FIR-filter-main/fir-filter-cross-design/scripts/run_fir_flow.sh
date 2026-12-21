@@ -24,8 +24,22 @@ export CORE_AREA_SCALE="${CORE_AREA_SCALE:-1.0}"
 export FLOORPLAN_MODE="${FLOORPLAN_MODE:-utilization}"
 
 export AI_MODE="${AI_MODE:-0}"
-export AI_ADVISOR_TCL="${AI_ADVISOR_TCL:-../ai_joint_advisor.tcl}"
-export AI_ADVICE_DIR="${AI_ADVICE_DIR:-../tcl}"
+# Resolve advisor assets from explicit overrides first, then common repository layouts.
+REPO_ROOT="$(cd "$PROJECT_DIR/../.." 2>/dev/null && pwd || true)"
+export AI_ADVISOR_TCL="${AI_ADVISOR_TCL:-}"
+export AI_ADVICE_DIR="${AI_ADVICE_DIR:-}"
+if [[ -z "$AI_ADVISOR_TCL" ]]; then
+    for candidate in ../ai_joint_advisor.tcl ../../ai_joint_advisor.tcl; do
+        [[ -s "$candidate" ]] && { AI_ADVISOR_TCL="$candidate"; break; }
+    done
+fi
+if [[ -z "$AI_ADVICE_DIR" ]]; then
+    for candidate in ../tcl ../../tcl; do
+        [[ -d "$candidate" ]] && { AI_ADVICE_DIR="$candidate"; break; }
+    done
+fi
+export AI_ADVISOR_TCL AI_ADVICE_DIR
+export AI_EXPERIMENT_MODE="${AI_EXPERIMENT_MODE:-density_optimization}"
 
 export DIE_WIDTH="${DIE_WIDTH:-250}"
 export DIE_HEIGHT="${DIE_HEIGHT:-250}"
@@ -46,6 +60,11 @@ export GRT_ADJ="${GRT_ADJ:-0}"
 case "$FLOORPLAN_MODE" in
     utilization|fixed) ;;
     *) echo "ERROR: FLOORPLAN_MODE must be utilization or fixed."; exit 2 ;;
+esac
+
+case "$AI_EXPERIMENT_MODE" in
+    flag_only|density_optimization) ;;
+    *) echo "ERROR: AI_EXPERIMENT_MODE must be flag_only or density_optimization."; exit 2 ;;
 esac
 
 [[ "$AI_MODE" == 0 || "$AI_MODE" == 1 ]] || {
@@ -95,8 +114,8 @@ esac
 
 if [[ "$FLOORPLAN_MODE" == utilization ]]; then
     case "$UTIL" in
-        30|40|50|60|70|80) ;;
-        *) echo "ERROR: UTIL must be 30, 40, 50, 60, 70, or 80."; exit 2 ;;
+        20|30|40|50|60|70|80) ;;
+        *) echo "ERROR: UTIL must be 20, 30, 40, 50, 60, 70, or 80."; exit 2 ;;
     esac
 else
     export UTIL=""
@@ -487,6 +506,27 @@ print(
 PY
 
 # ------------------------------------------------------------
+# 7b. Extract predictors BEFORE OpenROAD placement starts
+# ------------------------------------------------------------
+
+PREPLACEMENT_ARGS=(
+    --netlist-json "$NETLIST_JSON"
+    --run-dir "$RUN_DIR"
+    --design-id "$DESIGN_ID"
+    --run-id "$RUN_TAG"
+    --taps "$TAPS"
+    --data-width "$DATA_WIDTH"
+    --coeff-width "$COEFF_WIDTH"
+    --acc-width "$ACC_WIDTH"
+    --clock-period "$CLK_PERIOD"
+    --utilization "${UTIL:-40}"
+)
+python3 scripts/extract_fir_features.py "${PREPLACEMENT_ARGS[@]}" || {
+    echo "ERROR: Pre-placement feature extraction failed; refusing to run physical design."
+    exit 4
+}
+
+# ------------------------------------------------------------
 # 8. Generate run-specific SDC
 # ------------------------------------------------------------
 
@@ -546,6 +586,10 @@ data = {
     "place_density_requested": float(os.environ["PLACE_DENSITY_REQUESTED"]),
     "place_density_used": None,
     "ai_recommended_place_density": None,
+    "ai_density_changed": None,
+    "ai_timing_driven_enabled": None,
+    "ai_routability_driven_enabled": None,
+    "ai_effective_control_change": None,
 
     "fixed_place_density": (
         float(os.environ["FIXED_PLACE_DENSITY"]) if mode == "fixed" else None
@@ -587,6 +631,7 @@ data = {
     "grt_layer_adjustment": float(os.environ["GRT_ADJ"]),
 
     "ai_mode": int(ai_mode),
+    "ai_experiment_mode": os.environ.get("AI_EXPERIMENT_MODE", "density_optimization"),
     "ai_requested": ai_mode,
     "ai_advice_match": ({
         "design_id": os.environ["DESIGN_ID"],
@@ -609,6 +654,7 @@ data = {
     "ai_advice_found": None,
     "ai_advice_applied": None,
     "ai_placement_status": "not_started",
+    "ai_rejection_reason": None,
     "ai_applied": None,
 
     "netlist_verilog": os.environ["NETLIST"],
