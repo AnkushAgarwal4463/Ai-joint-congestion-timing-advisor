@@ -15,6 +15,8 @@
 #   Floorplan and AI settings = recorded conditions
 #
 # Diagnostic contract with run_fir_flow.sh:
+#   REQUESTED_PLACE_DENSITY: <number>
+#   PLACEMENT_COMMAND_DENSITY: <number>
 #   PLACEMENT_DENSITY_USED: <number>
 #   AI_APPLIED: true|false
 #   AI_ADVICE_FOUND: true|false|unknown
@@ -249,6 +251,16 @@ if {$ai_mode ni {0 1}} {
     error "AI_MODE must be 0 or 1"
 }
 
+# Explicit experiment policy. In flag_only mode the AI may select placement
+# flags, but it must not change the density passed to global_placement.
+set ai_experiment_mode [fir_env AI_EXPERIMENT_MODE flag_only]
+if {$ai_experiment_mode ni {flag_only density_optimization}} {
+    error "AI_EXPERIMENT_MODE must be flag_only or density_optimization"
+}
+if {$ai_mode == 0 && $ai_experiment_mode eq "density_optimization"} {
+    fir_log "NOTE: density_optimization mode selected for baseline; requested density remains authoritative"
+}
+
 fir_log "RUN_ID: $::fir_run_id"
 fir_log "FLOORPLAN_MODE: $floorplan_mode"
 fir_log "ENABLE_REPAIR_TIMING: $enable_repair_timing"
@@ -257,6 +269,7 @@ fir_log "PLACEMENT_DENSITY_USED: unknown"
 fir_log "ROUTE_LAYERS: $route_layers"
 fir_log "GRT_LAYER_ADJUSTMENT: $grt_adj"
 fir_log "AI_MODE: $ai_mode"
+fir_log "AI_EXPERIMENT_MODE: $ai_experiment_mode"
 fir_log "AI_REQUESTED: [expr {$ai_mode == 1 ? "true" : "false"}]"
 fir_log "AI_ADVICE_FOUND: unknown"
 fir_log "AI_ADVICE_APPLIED: false"
@@ -360,25 +373,27 @@ if {$core_util_fraction ne "" && $core_util_fraction >= 0.97} {
 }
 
 # ------------------------------------------------------------
-# 8. Determine placement density
+# 8. Determine requested placement density
 # ------------------------------------------------------------
 
-# Start with the density requested by the shell script.
-# Fixed-floorplan mode may require a minimum density above
-# measured core utilization.
-
+# Keep the caller's requested density separate from the command density.
+# For the controlled flag-only experiment, both baseline and AI must pass
+# exactly PLACE_DENSITY to global_placement.
 set place_density $requested_density
+set baseline_density $requested_density
 
-if {$floorplan_mode eq "fixed" && $core_util_fraction ne ""} {
+if {$ai_experiment_mode eq "flag_only"} {
+    set place_density $requested_density
+    fir_log "DENSITY_POLICY: flag_only; AI density recommendations are advisory-only"
+} elseif {$floorplan_mode eq "fixed" && $core_util_fraction ne ""} {
+    # Density optimization is a separate experiment. In fixed-floorplan mode,
+    # retain the existing guard against density below measured core utilization.
     set min_density [expr {min(1.0, $core_util_fraction + 0.05)}]
-
     if {$place_density < $min_density} {
         fir_log "PLACEMENT_DENSITY_ADJUSTED: requested [format %.4f $place_density] raised to [format %.4f $min_density]"
         set place_density $min_density
     }
 }
-
-set baseline_density $place_density
 
 fir_log "PLACEMENT_DENSITY_INITIAL: [format %.4f $place_density]"
 
@@ -393,6 +408,9 @@ set ai_density_applied 0
 set ai_recommended_density ""
 set ai_advice_applied 0
 set ai_placement_status "BASELINE"
+set ai_timing_driven 0
+set ai_routability_driven 0
+set ai_selected_controls_changed 0
 
 # ------------------------------------------------------------
 # 10. Load and execute AI advisor when requested
@@ -435,30 +453,28 @@ if {$ai_mode == 1} {
     } ai_error]} {
         fir_log "AI_ADVISOR_EXECUTION_STATUS: failed"
         fir_log "AI_ADVICE_FOUND: unknown"
-        fir_log "ERROR: Joint AI advisor failed: $ai_error"
+        fir_log "AI_ADVICE_REJECTION_REASON: advisor execution failed: $ai_error"
         fir_status "FAILED" $::fir_last_completed_stage
         error "joint AI advisor failed: $ai_error"
     }
 
     set ai_advice_loaded 1
 
-    # A non-empty returned advice dictionary means the advisor
-    # returned a usable result. This does not by itself mean that
-    # the recommendation has been applied to placement.
     if {[catch {dict size $ai_advice} advice_size]} {
         set ai_advice_found "unknown"
+        fir_log "AI_ADVICE_REJECTION_REASON: advisor output is not a valid dictionary"
     } elseif {$advice_size > 0} {
         set ai_advice_found "true"
     } else {
         set ai_advice_found "false"
+        fir_log "AI_ADVICE_REJECTION_REASON: advisor returned an empty recommendation"
     }
 
     fir_log "AI_ADVISOR_EXECUTION_STATUS: completed"
     fir_log "AI_ADVISOR_LOADED: true"
     fir_log "AI_ADVICE_FOUND: $ai_advice_found"
 
-    if {[info exists ::env(AI_ADVICE_TCL)] &&
-        $::env(AI_ADVICE_TCL) ne ""} {
+    if {[info exists ::env(AI_ADVICE_TCL)] && $::env(AI_ADVICE_TCL) ne ""} {
         fir_log "AI_ADVICE_FILE: $::env(AI_ADVICE_TCL)"
     } else {
         fir_log "AI_ADVICE_FILE: selected_from_AI_ADVICE_DIR"
@@ -466,67 +482,47 @@ if {$ai_mode == 1} {
 
     foreach key {
         design utilization clock_period_ns derate
-        predicted_usage_percent
-        predicted_busiest_layer_usage_percent
-        predicted_resource_tracks
-        predicted_demand_tracks
-        predicted_wns_ns predicted_tns_ns
-        predicted_critical_path_delay_ns
-        recommended_utilization
-        recommended_place_density
-        joint_score timing_feasible
-        min_wns_ns min_tns_ns
-        congestion_verdict verdict level
+        predicted_usage_percent predicted_busiest_layer_usage_percent
+        predicted_resource_tracks predicted_demand_tracks
+        predicted_wns_ns predicted_tns_ns predicted_critical_path_delay_ns
+        recommended_utilization recommended_place_density joint_score
+        timing_feasible min_wns_ns min_tns_ns congestion_verdict verdict level
         timing_driven routability_driven
     } {
-        if {[dict exists $ai_advice $key]} {
-            fir_log "AI_${key}: [dict get $ai_advice $key]"
+        if {![catch {dict exists $ai_advice $key} exists] && $exists} {
+            fir_log "AI_RECOMMENDED_${key}: [dict get $ai_advice $key]"
         }
     }
 
-    fir_log "AI_GLOBAL_PLACEMENT_ARGS: $ai_gp_args"
+    fir_log "AI_RECOMMENDED_GLOBAL_PLACEMENT_ARGS: $ai_gp_args"
 
-    # Apply recommended density only when a valid value is returned.
+    # Read the recommendation but do not overwrite the active density in
+    # flag_only mode. Keep recommended and applied values distinct.
     if {[dict exists $ai_advice recommended_place_density] &&
         [dict get $ai_advice recommended_place_density] ne ""} {
-
         set candidate_density [dict get $ai_advice recommended_place_density]
-
         if {![string is double -strict $candidate_density] ||
-            $candidate_density <= 0 ||
-            $candidate_density > 1} {
+            $candidate_density <= 0 || $candidate_density > 1} {
             error "AI recommended_place_density must satisfy 0 < value <= 1"
         }
-
         set ai_recommended_density [expr {double($candidate_density)}]
-        set experiment_mode [fir_env AI_EXPERIMENT_MODE density_optimization]
-        if {$experiment_mode eq "density_optimization"} {
-            set place_density $ai_recommended_density
-        } else {
-            # Controlled flag-only experiment: preserve the baseline density.
-            set place_density $baseline_density
-            fir_log "AI_DENSITY_RECOMMENDATION_IGNORED_FOR_FLAG_ONLY: [format %.4f $ai_recommended_density]"
-        }
-
-        if {$experiment_mode eq "density_optimization" && $core_util_fraction ne ""} {
-            set min_ai_density [expr {
-                min(1.0, $core_util_fraction + 0.05)
-            }]
-
-            if {$place_density < $min_ai_density} {
-                fir_log "AI_DENSITY_ADJUSTED: recommendation [format %.4f $place_density] raised to [format %.4f $min_ai_density]"
-                set place_density $min_ai_density
-            }
-        }
-
-        set ai_density_changed [expr {abs($place_density - $baseline_density) > 1.0e-9}]
-        set ai_density_applied $ai_density_changed
-
         fir_log "AI_RECOMMENDED_PLACE_DENSITY: [format %.4f $ai_recommended_density]"
-        fir_log "AI_PLACE_DENSITY_APPLIED: [expr {$ai_density_changed ? "true" : "false"}]"
+
+        if {$ai_experiment_mode eq "density_optimization"} {
+            set place_density $ai_recommended_density
+            set ai_density_applied 1
+            fir_log "AI_PLACE_DENSITY_APPLIED: true"
+        } else {
+            set ai_density_applied 0
+            fir_log "AI_PLACE_DENSITY_APPLIED: false"
+            fir_log "AI_DENSITY_REJECTION_REASON: flag_only mode forbids density changes"
+        }
     } else {
         fir_log "AI_RECOMMENDED_PLACE_DENSITY: unavailable"
         fir_log "AI_PLACE_DENSITY_APPLIED: false"
+        if {$ai_advice_found ne "true"} {
+            fir_log "AI_ADVICE_REJECTION_REASON: no usable advice returned"
+        }
     }
 
     if {[dict exists $ai_advice recommended_utilization] &&
@@ -534,11 +530,16 @@ if {$ai_mode == 1} {
         fir_log "AI_RECOMMENDED_UTILIZATION_ADVISORY_ONLY: [dict get $ai_advice recommended_utilization]"
     }
 
-    fir_log "AI_EXPERIMENT_MODE: [fir_env AI_EXPERIMENT_MODE density_optimization]"
-    fir_log "AI_DENSITY_CHANGED: [expr {$ai_density_changed ? "true" : "false"}]"
-    fir_log "AI_TIMING_DRIVEN_RECOMMENDED: [dict get $ai_advice timing_driven]"
-    fir_log "AI_ROUTABILITY_DRIVEN_RECOMMENDED: [dict get $ai_advice routability_driven]"
-    fir_log "AI_NOTE: density changes only in density_optimization mode; recommended utilization remains advisory-only"
+    # Only these two advisor-selected controls are allowed in flag-only mode.
+    if {[dict exists $ai_advice timing_driven]} {
+        set ai_timing_driven [expr {[dict get $ai_advice timing_driven] ? 1 : 0}]
+    }
+    if {[dict exists $ai_advice routability_driven]} {
+        set ai_routability_driven [expr {[dict get $ai_advice routability_driven] ? 1 : 0}]
+    }
+
+    fir_log "AI_RECOMMENDED_TIMING_DRIVEN: $ai_timing_driven"
+    fir_log "AI_RECOMMENDED_ROUTABILITY_DRIVEN: $ai_routability_driven"
 
 } else {
     fir_log "AI_ADVISOR_EXECUTION_STATUS: not_requested"
@@ -548,31 +549,37 @@ if {$ai_mode == 1} {
 }
 
 # ------------------------------------------------------------
-# 11. Finalize the density and AI command before placement
+# 11. Finalize density and placement command
 # ------------------------------------------------------------
 
 if {$place_density <= 0 || $place_density > 1} {
     error "Final placement density is outside the valid range"
 }
 
+# Build command arguments only after density policy has been enforced.
 set gp_args [list -density $place_density]
-
 if {$ai_mode == 1} {
     lappend gp_args {*}$ai_gp_args
-
-    if {[llength $ai_gp_args] == 0 && !$ai_density_applied} {
-        set ai_placement_status "AI_NOOP"
-    } else {
-        set ai_placement_status "AI_PENDING"
-    }
 }
 
-# This is the actual density that will be passed to global_placement.
-# Keep this exact diagnostic key synchronized with run_fir_flow.sh.
+# Determine whether any AI-selected control differs from baseline.
+# Baseline uses neither timing-driven nor routability-driven placement flags.
+if {$ai_mode == 1} {
+    set ai_selected_controls_changed [expr {
+        $ai_timing_driven || $ai_routability_driven || $ai_density_applied
+    }]
+}
+
+set ::fir_requested_place_density $requested_density
+set ::fir_placement_command_density $place_density
+fir_log "REQUESTED_PLACE_DENSITY: [format %.4f $requested_density]"
+fir_log "PLACEMENT_COMMAND_DENSITY: [format %.4f $place_density]"
 fir_log "PLACEMENT_DENSITY_USED: [format %.4f $place_density]"
 fir_log "GLOBAL_PLACEMENT_DENSITY_ARGUMENT: [format %.4f $place_density]"
-fir_log "GLOBAL_PLACEMENT_COMMAND: global_placement $gp_args"
-fir_log "AI_EFFECTIVE_CONTROL_CHANGE: [expr {$ai_mode == 1 && ([llength $ai_gp_args] > 0 || $ai_density_changed)}]"
+fir_log "TIMING_DRIVEN_PLACEMENT_ENABLED: [expr {$ai_mode == 1 && $ai_timing_driven ? "true" : "false"}]"
+fir_log "ROUTABILITY_DRIVEN_PLACEMENT_ENABLED: [expr {$ai_mode == 1 && $ai_routability_driven ? "true" : "false"}]"
+fir_log "GLOBAL_PLACEMENT_ARGS: [list {*}$gp_args]"
+fir_log "GLOBAL_PLACEMENT_COMMAND: global_placement [list {*}$gp_args]"
 
 # ------------------------------------------------------------
 # 12. Place I/O pins
@@ -587,7 +594,7 @@ fir_step "place_io_pins" [list place_pins \
 # ------------------------------------------------------------
 
 if {$ai_mode == 1} {
-    fir_log "AI_PLACEMENT_STATUS: $ai_placement_status"
+    fir_log "AI_PLACEMENT_STATUS: PENDING_VERIFICATION"
 } else {
     fir_log "AI_PLACEMENT_STATUS: BASELINE"
 }
@@ -595,10 +602,11 @@ if {$ai_mode == 1} {
 # No fallback to baseline is allowed if AI placement fails.
 fir_step "global_placement" [list global_placement {*}$gp_args]
 
-# Only report AI as applied after the configured placement command
-# has completed successfully.
+# Only mark AI applied after successful placement and only if an AI-selected
+# control differs from the baseline. Density alone is not an AI control in
+# flag_only mode because that mode forbids density changes.
 if {$ai_mode == 1} {
-    if {$ai_placement_status eq "AI_PENDING"} {
+    if {$ai_selected_controls_changed} {
         set ai_placement_status "AI_APPLIED"
         set ai_advice_applied 1
     } else {
