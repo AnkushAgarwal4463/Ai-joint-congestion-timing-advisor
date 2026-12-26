@@ -55,6 +55,24 @@ on:
           - "80"
         default: "40"
 
+      place_density:
+        description: "OpenROAD placement density (used for single runs and every sweep configuration)"
+        required: true
+        type: choice
+        options:
+          - "0.30"
+          - "0.35"
+          - "0.40"
+          - "0.45"
+          - "0.50"
+          - "0.55"
+          - "0.60"
+          - "0.65"
+          - "0.70"
+          - "0.75"
+          - "0.80"
+        default: "0.40"
+
       clock_period:
         description: "Clock period in ns (single mode)"
         required: true
@@ -263,6 +281,7 @@ jobs:
           TAPS: ${{ env.SINGLE_TAPS }}
           DATA_WIDTH: ${{ env.SINGLE_DATA_WIDTH }}
           UTILIZATION: ${{ env.SINGLE_UTIL }}
+          PLACE_DENSITY_IN: ${{ inputs.place_density || '0.40' }}
           SINGLE_CLOCK_PERIOD: ${{ env.SINGLE_CLOCK_PERIOD }}
           FP_MODE: ${{ env.SINGLE_FLOORPLAN_MODE }}
           DIE_SIZE: ${{ env.SINGLE_DIE_SIZE }}
@@ -288,6 +307,10 @@ jobs:
           periods = (5.0, 7.5, 10.0, 12.5)
 
           scale = float(os.environ["SWEEP_CORE_AREA_SCALE"])
+          place_density = float(os.environ["PLACE_DENSITY_IN"])
+
+          if not math.isfinite(place_density) or not (0.0 < place_density <= 1.0):
+              raise SystemExit("PLACE_DENSITY must be > 0 and <= 1.")
 
           if not (0.60 <= scale <= 1.00):
               raise SystemExit("SWEEP_CORE_AREA_SCALE must be 0.60-1.00")
@@ -326,11 +349,14 @@ jobs:
               return " ".join(values)
 
           def make_config(taps, width, util, clock,
-                          floorplan_mode, die_size, adj, sweep_values):
+                          floorplan_mode, die_size, adj, sweep_values,
+                          place_density):
               if floorplan_mode == "fixed":
                   tag = f"t{taps}-dw{width}-fixed{die_size}-clk{clock:g}"
               else:
                   tag = f"t{taps}-dw{width}-u{util}-clk{clock:g}"
+
+              tag += f"-pd{place_density:g}"
 
               if adj > 0:
                   tag += f"-adj{adj:g}"
@@ -342,6 +368,7 @@ jobs:
                   "data_width": width,
                   "acc_width": width + 8 + 8,
                   "utilization": util,
+                  "place_density": place_density,
                   "clock_period": clock,
                   "floorplan_mode": floorplan_mode,
                   "die_size": die_size,
@@ -396,7 +423,7 @@ jobs:
 
               configs.append(make_config(
                   taps, width, util, clock,
-                  fp_mode, die_text, adj, sweep_values,
+                  fp_mode, die_text, adj, sweep_values, place_density,
               ))
 
           elif mode == "sweep":
@@ -423,6 +450,7 @@ jobs:
                               configs.append(make_config(
                                   taps, width, util, clock,
                                   "utilization", "", 0.0, default_sweep,
+                                  place_density,
                               ))
 
               if len(configs) != 576:
@@ -501,6 +529,7 @@ jobs:
       ACC_WIDTH: ${{ matrix.acc_width }}
       UTIL: ${{ matrix.utilization }}
       CLK_PERIOD: ${{ matrix.clock_period }}
+      PLACE_DENSITY: ${{ matrix.place_density }}
 
       # Floorplan and global-routing conditions.
       FLOORPLAN_MODE: ${{ matrix.floorplan_mode }}
@@ -584,6 +613,7 @@ jobs:
           echo "ACC_WIDTH=$ACC_WIDTH"
           echo "UTIL=$UTIL"
           echo "CLK_PERIOD=$CLK_PERIOD"
+          echo "PLACE_DENSITY=$PLACE_DENSITY"
           echo "ENABLE_REPAIR_TIMING=$ENABLE_REPAIR_TIMING"
           echo "FLOORPLAN_MODE=$FLOORPLAN_MODE"
           echo "CORE_AREA_SCALE=$CORE_AREA_SCALE"
@@ -622,7 +652,7 @@ jobs:
             export CORE_LL_Y=5
             export CORE_UR_X=$(( DIE_SIZE - 5 ))
             export CORE_UR_Y=$(( DIE_SIZE - 5 ))
-            export FIXED_PLACE_DENSITY=0.85
+            export FIXED_PLACE_DENSITY="$PLACE_DENSITY"
           fi
 
           # Capacity-derating sweep on the saved placement.
@@ -683,6 +713,7 @@ jobs:
               "taps": os.environ.get("TAPS"),
               "data_width": os.environ.get("DATA_WIDTH"),
               "utilization": os.environ.get("UTIL"),
+              "place_density": os.environ.get("PLACE_DENSITY"),
               "clock_period_ns": os.environ.get("CLK_PERIOD"),
               "floorplan_mode": os.environ.get("FLOORPLAN_MODE"),
               "grt_adj": os.environ.get("GRT_ADJ"),
@@ -828,7 +859,7 @@ jobs:
               "floorplan_mode": floorplan_mode,
               # Recorded by the flow; None when the flow did not get far
               # enough to write configuration.json.
-              "place_density": manifest.get("place_density"),
+              "place_density": float(os.environ["PLACE_DENSITY"]),
               "core_area_scale": manifest.get("core_area_scale"),
               "route_min_layer": manifest.get("route_min_layer"),
               "route_max_layer": manifest.get("route_max_layer"),
@@ -891,6 +922,7 @@ jobs:
       ACC_WIDTH: ${{ matrix.acc_width }}
       UTIL: ${{ matrix.utilization }}
       CLK_PERIOD: ${{ matrix.clock_period }}
+      PLACE_DENSITY: ${{ matrix.place_density }}
 
       # Floorplan and global-routing conditions.
       FLOORPLAN_MODE: ${{ matrix.floorplan_mode }}
@@ -974,6 +1006,7 @@ jobs:
           echo "ACC_WIDTH=$ACC_WIDTH"
           echo "UTIL=$UTIL"
           echo "CLK_PERIOD=$CLK_PERIOD"
+          echo "PLACE_DENSITY=$PLACE_DENSITY"
           echo "ENABLE_REPAIR_TIMING=$ENABLE_REPAIR_TIMING"
           echo "FLOORPLAN_MODE=$FLOORPLAN_MODE"
           echo "CORE_AREA_SCALE=$CORE_AREA_SCALE"
@@ -1012,7 +1045,7 @@ jobs:
             export CORE_LL_Y=5
             export CORE_UR_X=$(( DIE_SIZE - 5 ))
             export CORE_UR_Y=$(( DIE_SIZE - 5 ))
-            export FIXED_PLACE_DENSITY=0.85
+            export FIXED_PLACE_DENSITY="$PLACE_DENSITY"
           fi
 
           # Capacity-derating sweep on the saved placement.
@@ -1073,6 +1106,7 @@ jobs:
               "taps": os.environ.get("TAPS"),
               "data_width": os.environ.get("DATA_WIDTH"),
               "utilization": os.environ.get("UTIL"),
+              "place_density": os.environ.get("PLACE_DENSITY"),
               "clock_period_ns": os.environ.get("CLK_PERIOD"),
               "floorplan_mode": os.environ.get("FLOORPLAN_MODE"),
               "grt_adj": os.environ.get("GRT_ADJ"),
@@ -1218,7 +1252,7 @@ jobs:
               "floorplan_mode": floorplan_mode,
               # Recorded by the flow; None when the flow did not get far
               # enough to write configuration.json.
-              "place_density": manifest.get("place_density"),
+              "place_density": float(os.environ["PLACE_DENSITY"]),
               "core_area_scale": manifest.get("core_area_scale"),
               "route_min_layer": manifest.get("route_min_layer"),
               "route_max_layer": manifest.get("route_max_layer"),
@@ -1281,6 +1315,7 @@ jobs:
       ACC_WIDTH: ${{ matrix.acc_width }}
       UTIL: ${{ matrix.utilization }}
       CLK_PERIOD: ${{ matrix.clock_period }}
+      PLACE_DENSITY: ${{ matrix.place_density }}
 
       # Floorplan and global-routing conditions.
       FLOORPLAN_MODE: ${{ matrix.floorplan_mode }}
@@ -1364,6 +1399,7 @@ jobs:
           echo "ACC_WIDTH=$ACC_WIDTH"
           echo "UTIL=$UTIL"
           echo "CLK_PERIOD=$CLK_PERIOD"
+          echo "PLACE_DENSITY=$PLACE_DENSITY"
           echo "ENABLE_REPAIR_TIMING=$ENABLE_REPAIR_TIMING"
           echo "FLOORPLAN_MODE=$FLOORPLAN_MODE"
           echo "CORE_AREA_SCALE=$CORE_AREA_SCALE"
@@ -1402,7 +1438,7 @@ jobs:
             export CORE_LL_Y=5
             export CORE_UR_X=$(( DIE_SIZE - 5 ))
             export CORE_UR_Y=$(( DIE_SIZE - 5 ))
-            export FIXED_PLACE_DENSITY=0.85
+            export FIXED_PLACE_DENSITY="$PLACE_DENSITY"
           fi
 
           # Capacity-derating sweep on the saved placement.
@@ -1463,6 +1499,7 @@ jobs:
               "taps": os.environ.get("TAPS"),
               "data_width": os.environ.get("DATA_WIDTH"),
               "utilization": os.environ.get("UTIL"),
+              "place_density": os.environ.get("PLACE_DENSITY"),
               "clock_period_ns": os.environ.get("CLK_PERIOD"),
               "floorplan_mode": os.environ.get("FLOORPLAN_MODE"),
               "grt_adj": os.environ.get("GRT_ADJ"),
@@ -1608,7 +1645,7 @@ jobs:
               "floorplan_mode": floorplan_mode,
               # Recorded by the flow; None when the flow did not get far
               # enough to write configuration.json.
-              "place_density": manifest.get("place_density"),
+              "place_density": float(os.environ["PLACE_DENSITY"]),
               "core_area_scale": manifest.get("core_area_scale"),
               "route_min_layer": manifest.get("route_min_layer"),
               "route_max_layer": manifest.get("route_max_layer"),
@@ -1671,6 +1708,7 @@ jobs:
       ACC_WIDTH: ${{ matrix.acc_width }}
       UTIL: ${{ matrix.utilization }}
       CLK_PERIOD: ${{ matrix.clock_period }}
+      PLACE_DENSITY: ${{ matrix.place_density }}
 
       # Floorplan and global-routing conditions.
       FLOORPLAN_MODE: ${{ matrix.floorplan_mode }}
@@ -1754,6 +1792,7 @@ jobs:
           echo "ACC_WIDTH=$ACC_WIDTH"
           echo "UTIL=$UTIL"
           echo "CLK_PERIOD=$CLK_PERIOD"
+          echo "PLACE_DENSITY=$PLACE_DENSITY"
           echo "ENABLE_REPAIR_TIMING=$ENABLE_REPAIR_TIMING"
           echo "FLOORPLAN_MODE=$FLOORPLAN_MODE"
           echo "CORE_AREA_SCALE=$CORE_AREA_SCALE"
@@ -1792,7 +1831,7 @@ jobs:
             export CORE_LL_Y=5
             export CORE_UR_X=$(( DIE_SIZE - 5 ))
             export CORE_UR_Y=$(( DIE_SIZE - 5 ))
-            export FIXED_PLACE_DENSITY=0.85
+            export FIXED_PLACE_DENSITY="$PLACE_DENSITY"
           fi
 
           # Capacity-derating sweep on the saved placement.
@@ -1853,6 +1892,7 @@ jobs:
               "taps": os.environ.get("TAPS"),
               "data_width": os.environ.get("DATA_WIDTH"),
               "utilization": os.environ.get("UTIL"),
+              "place_density": os.environ.get("PLACE_DENSITY"),
               "clock_period_ns": os.environ.get("CLK_PERIOD"),
               "floorplan_mode": os.environ.get("FLOORPLAN_MODE"),
               "grt_adj": os.environ.get("GRT_ADJ"),
@@ -1998,7 +2038,7 @@ jobs:
               "floorplan_mode": floorplan_mode,
               # Recorded by the flow; None when the flow did not get far
               # enough to write configuration.json.
-              "place_density": manifest.get("place_density"),
+              "place_density": float(os.environ["PLACE_DENSITY"]),
               "core_area_scale": manifest.get("core_area_scale"),
               "route_min_layer": manifest.get("route_min_layer"),
               "route_max_layer": manifest.get("route_max_layer"),
